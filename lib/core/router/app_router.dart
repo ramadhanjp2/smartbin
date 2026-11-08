@@ -11,6 +11,7 @@ import '../../features/card/link_ktp_screen.dart';
 import '../../features/history/deposit_detail_screen.dart';
 import '../../features/history/history_screen.dart';
 import '../../features/home/home_screen.dart';
+import '../../features/machines/machines_screen.dart';
 import '../../features/notifications/notifications_screen.dart';
 import '../../features/onboarding/onboarding_screen.dart';
 import '../../features/profile/profile_screen.dart';
@@ -55,6 +56,7 @@ final routerProvider = Provider<GoRouter>((ref) {
         builder: (_, s) => DepositDetailScreen(transactionId: s.pathParameters['id']!),
       ),
       GoRoute(path: '/rates', builder: (_, _) => const RatesGuideScreen()),
+      GoRoute(path: '/notifications', builder: (_, _) => const NotificationsScreen()),
       StatefulShellRoute.indexedStack(
         builder: (_, _, shell) => MainShell(shell: shell),
         branches: [
@@ -82,7 +84,7 @@ final routerProvider = Provider<GoRouter>((ref) {
             routes: [GoRoute(path: '/history', builder: (_, _) => const HistoryScreen())],
           ),
           StatefulShellBranch(
-            routes: [GoRoute(path: '/notifications', builder: (_, _) => const NotificationsScreen())],
+            routes: [GoRoute(path: '/machines', builder: (_, _) => const MachinesScreen())],
           ),
           StatefulShellBranch(
             routes: [GoRoute(path: '/profile', builder: (_, _) => const ProfileScreen())],

@@ -75,7 +75,7 @@ class HomeScreen extends ConsumerWidget {
               onTap: () => context.go('/machines'),
               child: Row(
                 children: [
-                  IconTile(icon: Icons.qr_code_2, size: 52, background: p.brandDark, foreground: Colors.white),
+                  IconTile(icon: Icons.sensors, size: 52, background: p.brandDark, foreground: Colors.white),
                   const SizedBox(width: 14),
                   Expanded(
                     child: Column(

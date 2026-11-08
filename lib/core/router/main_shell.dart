@@ -5,7 +5,7 @@ import 'package:go_router/go_router.dart';
 import '../../data/models.dart';
 import '../../state/providers.dart';
 
-/// Bottom navigation pengguna: Beranda, Riwayat, Scan KTP, Notifikasi, Profil.
+/// Bottom navigation pengguna: Beranda, Riwayat, Scan KTP, Status Mesin, Profil.
 class MainShell extends ConsumerWidget {
   const MainShell({super.key, required this.shell});
   final StatefulNavigationShell shell;
@@ -54,7 +54,7 @@ class MainShell extends ConsumerWidget {
           NavigationDestination(icon: Icon(Icons.home_outlined), selectedIcon: Icon(Icons.home), label: 'Beranda'),
           NavigationDestination(icon: Icon(Icons.receipt_long_outlined), selectedIcon: Icon(Icons.receipt_long), label: 'Riwayat'),
           NavigationDestination(icon: _RaisedScanIcon(), selectedIcon: _RaisedScanIcon(selected: true), label: 'Scan KTP'),
-          NavigationDestination(icon: Icon(Icons.notifications_none_outlined), selectedIcon: Icon(Icons.notifications), label: 'Notifikasi'),
+          NavigationDestination(icon: Icon(Icons.sensors_outlined), selectedIcon: Icon(Icons.sensors), label: 'Status Mesin'),
           NavigationDestination(icon: Icon(Icons.person_outline), selectedIcon: Icon(Icons.person), label: 'Profil'),
         ],
       ),
@@ -86,7 +86,7 @@ class _RaisedScanIcon extends StatelessWidget {
             BoxShadow(color: Color(0x66FFFFFF), blurRadius: 4, offset: Offset(-2, -2)),
           ],
         ),
-        child: Icon(Icons.qr_code_2_rounded, size: 29, color: selected ? const Color(0xFF123F2A) : const Color(0xFF246B43)),
+        child: Icon(Icons.credit_card_rounded, size: 29, color: selected ? const Color(0xFF123F2A) : const Color(0xFF246B43)),
       ),
     );
   }

@@ -68,6 +68,22 @@ void main() {
     await _loadFonts();
   });
 
+  testWidgets('status mesin di bottom bar terpisah dari inbox notifikasi', (tester) async {
+    await _start(tester);
+    await _login(tester, '1234567890123456', 'smartbin123');
+
+    await tester.tap(find.text('Status Mesin').last);
+    await _settle(tester);
+    expect(find.text('Status Mesin SmartBIN'), findsOneWidget);
+    expect(find.text('Notifikasi'), findsNothing);
+
+    await tester.tap(find.byTooltip('Notifikasi, 3 belum dibaca'));
+    await _settle(tester);
+    expect(find.text('3 Belum Dibaca'), findsOneWidget);
+    expect(find.text('Setoran Berhasil Diverifikasi! 🎉'), findsOneWidget);
+    expect(find.text('Status Mesin SmartBIN'), findsNothing);
+  });
+
   testWidgets('onboarding → login → semua tab → tautkan KTP', (tester) async {
     final c = await _start(tester, onboarded: false);
     expect(find.text('Apa itu SmartBIN?'), findsOneWidget);
@@ -100,9 +116,10 @@ void main() {
     c.read(routerProvider).pop();
     await _settle(tester);
 
-    await tester.tap(find.text('Mesin').last);
+    await tester.tap(find.text('Status Mesin').last);
     await _settle(tester);
     expect(find.text('Status Mesin SmartBIN'), findsOneWidget);
+    expect(find.text('Notifikasi'), findsNothing);
     await _shot('05_mesin');
 
     await tester.tap(find.text('Profil').last);
@@ -113,6 +130,8 @@ void main() {
     await tester.tap(find.byTooltip('Notifikasi, 3 belum dibaca'));
     await _settle(tester);
     expect(find.text('3 Belum Dibaca'), findsOneWidget);
+    expect(find.text('Status Mesin SmartBIN'), findsNothing);
+    expect(find.text('Setoran Berhasil Diverifikasi! 🎉'), findsOneWidget);
     await _shot('07_notifikasi');
     c.read(routerProvider).pop();
     await _settle(tester);
