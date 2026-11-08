@@ -102,7 +102,22 @@ export class PushNotificationService {
         }
         if (result.failureCount) {
           this.logger.warn(
-            `FCM gagal mengirim ke ${result.failureCount} dari ${batch.length} perangkat untuk pengguna ${userId}.`,
+            JSON.stringify({
+              event: "fcm.send_failed",
+              userId,
+              failureCount: result.failureCount,
+              deviceCount: batch.length,
+              errors: result.responses.flatMap((response) =>
+                response.error
+                  ? [
+                      {
+                        code: response.error.code,
+                        message: response.error.message,
+                      },
+                    ]
+                  : [],
+              ),
+            }),
           );
         }
       }
