@@ -77,80 +77,84 @@ class _CapacityRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = context.palette;
-    Widget bin(String label, int percent, int cm) {
-      final color = FillBar.fillColor(context, percent);
-      return Expanded(
-        child: SectionCard(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+    return SectionCard(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        children: [
+          SectionHeader(
+            title: 'Kapasitas Kompartemen',
+            icon: Icons.donut_large_outlined,
+            trailing: Text('Ultrasonik', style: context.text.labelSmall?.copyWith(color: p.textMuted)),
+          ),
+          const SizedBox(height: 18),
+          Row(
             children: [
-              StatusPill(label: label, tone: label == 'Organik' ? PillTone.neutral : PillTone.success),
-              const SizedBox(height: 10),
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.baseline,
-                textBaseline: TextBaseline.alphabetic,
-                children: [
-                  Text(
-                    '$percent%',
-                    style: context.text.headlineLarge?.copyWith(color: color, fontWeight: FontWeight.w800),
-                  ),
-                  const SizedBox(width: 6),
-                  Flexible(
-                    child: Text(
-                      percent >= 90
-                          ? 'Penuh'
-                          : percent >= 75
-                          ? 'Waspada'
-                          : 'Aman',
-                      style: context.text.labelMedium?.copyWith(color: color),
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 8),
-              FillBar(percent: percent),
-              const SizedBox(height: 10),
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.all(10),
-                decoration: BoxDecoration(color: p.cardMuted, borderRadius: BorderRadius.circular(12)),
-                child: Column(
-                  children: [
-                    Text('Sisa Jarak Sensor', style: context.text.labelSmall?.copyWith(color: p.textMuted)),
-                    Text('$cm cm lagi', style: context.text.labelLarge?.copyWith(color: p.textSecondary)),
-                  ],
-                ),
-              ),
+              _CapacityGauge(label: 'Organik', percent: machine.organicFill, cmLeft: machine.organicCmLeft),
+              _CapacityGauge(label: 'Anorganik', percent: machine.inorganicFill, cmLeft: machine.inorganicCmLeft),
+              _CapacityGauge(label: 'Residu', percent: machine.residuFill, cmLeft: machine.residuCmLeft),
             ],
           ),
-        ),
-      );
-    }
+        ],
+      ),
+    );
+  }
+}
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          children: [
-            Expanded(
-              child: Text('Kapasitas Kompartemen', style: context.text.headlineSmall?.copyWith(color: p.textSecondary)),
+class _CapacityGauge extends StatelessWidget {
+  const _CapacityGauge({required this.label, required this.percent, required this.cmLeft});
+  final String label;
+  final int percent;
+  final int cmLeft;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    final safePercent = percent.clamp(0, 100);
+    final color = FillBar.fillColor(context, safePercent);
+    final status = safePercent >= 90
+        ? 'Penuh'
+        : safePercent >= 75
+        ? 'Waspada'
+        : 'Aman';
+    return Expanded(
+      child: Column(
+        children: [
+          SizedBox(
+            width: 72,
+            height: 72,
+            child: Stack(
+              alignment: Alignment.center,
+              children: [
+                SizedBox(
+                  width: 68,
+                  height: 68,
+                  child: CircularProgressIndicator(
+                    value: safePercent / 100,
+                    strokeWidth: 7,
+                    strokeCap: StrokeCap.round,
+                    backgroundColor: color.withValues(alpha: .14),
+                    color: color,
+                  ),
+                ),
+                Text(
+                  '$safePercent%',
+                  style: context.text.titleSmall?.copyWith(color: p.textPrimary, fontWeight: FontWeight.w800),
+                ),
+              ],
             ),
-            Text('Ultrasonik HC-SR04', style: context.text.labelMedium?.copyWith(color: p.textMuted)),
-          ],
-        ),
-        const SizedBox(height: 10),
-        Row(
-          children: [
-            bin('Organik', machine.organicFill, machine.organicCmLeft),
-            const SizedBox(width: 12),
-            bin('Anorganik', machine.inorganicFill, machine.inorganicCmLeft),
-            const SizedBox(width: 12),
-            bin('Residu', machine.residuFill, machine.residuCmLeft),
-          ],
-        ),
-      ],
+          ),
+          const SizedBox(height: 8),
+          Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: context.text.labelMedium?.copyWith(color: p.textSecondary),
+          ),
+          Text(status, style: context.text.labelSmall?.copyWith(color: color)),
+          const SizedBox(height: 4),
+          Text('$cmLeft cm tersisa', style: context.text.labelSmall?.copyWith(color: p.textMuted)),
+        ],
+      ),
     );
   }
 }

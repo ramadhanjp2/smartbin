@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:go_router/go_router.dart';
+import 'package:intl/intl.dart';
 
 import '../../core/format/formatters.dart';
 import '../../core/theme/app_theme.dart';
@@ -9,6 +9,7 @@ import '../../data/models.dart';
 import '../../state/providers.dart';
 import '../machines/machines_screen.dart';
 
+part 'admin_dashboard_analytics.dart';
 part 'admin_dashboard_units.dart';
 part 'admin_dashboard_controls.dart';
 
@@ -42,65 +43,56 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen> {
   Widget build(BuildContext context) {
     final p = context.palette;
     final machines = ref.watch(machinesProvider);
+    final dailyWeights = ref.watch(adminDailyWeightsProvider);
 
     return Scaffold(
-      appBar: EyebrowAppBar(
-        eyebrow: 'SmartBIN',
+      appBar: SmartbinAppBar(
         title: 'Dashboard Admin',
-        onBack: context.canPop() ? () => context.pop() : null,
-        trailing: IconButton.filled(
-          tooltip: 'Keluar',
-          style: IconButton.styleFrom(backgroundColor: p.brandDark),
-          onPressed: _logout,
-          icon: const Icon(Icons.logout, color: Colors.white),
-        ),
+        actions: [
+          IconButton(
+            tooltip: 'Keluar',
+            onPressed: _logout,
+            icon: Icon(Icons.logout, color: p.textPrimary),
+          ),
+        ],
       ),
       body: RefreshIndicator(
         color: p.brand,
         onRefresh: () async {
           ref.invalidate(machinesProvider);
           ref.invalidate(ratesProvider);
+          ref.invalidate(adminDailyWeightsProvider);
           ref.invalidate(telemetryProvider);
           try {
-            await ref.read(machinesProvider.future);
-          } catch (_) {}
+            await Future.wait([ref.read(machinesProvider.future), ref.read(adminDailyWeightsProvider.future)]);
+          } on Exception {
+            if (mounted) {
+              ScaffoldMessenger.of(this.context)
+                  .showSnackBar(const SnackBar(content: Text('Gagal memperbarui dashboard. Periksa koneksi dan coba lagi.')));
+            }
+          }
         },
         child: ListView(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
+          padding: const EdgeInsets.fromLTRB(20, 16, 20, 32),
           children: [
-            Container(
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(color: p.cardMuted, borderRadius: BorderRadius.circular(18)),
-              child: Row(
-                children: [
-                  CircleAvatar(
-                    backgroundColor: p.brandDark,
-                    child: const Icon(Icons.admin_panel_settings_outlined, color: Colors.white),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'MODE AKSES TERBATAS',
-                          style: context.text.labelMedium?.copyWith(color: p.textPrimary, fontWeight: FontWeight.w800),
-                        ),
-                        Text('Khusus Admin & Pengelola Mesin SmartBIN', style: context.text.bodySmall?.copyWith(color: p.textSecondary)),
-                      ],
-                    ),
-                  ),
-                  const StatusPill(label: 'Teknisi', tone: PillTone.brand),
-                ],
-              ),
-            ),
-            const SizedBox(height: 16),
+            switch (machines) {
+              AsyncValue(:final value?) => _FleetOverview(machines: value),
+              AsyncValue(hasError: true) => const SizedBox.shrink(),
+              _ => const SkeletonCard(height: 150),
+            },
+            const SizedBox(height: 20),
             switch (machines) {
               AsyncValue(:final value?) when value.isNotEmpty => () {
                 final selected = value.firstWhere((m) => m.id == _selectedId, orElse: () => value.first);
                 return Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
+                    SectionHeader(
+                      title: 'Pantau per Mesin',
+                      icon: Icons.precision_manufacturing_outlined,
+                      trailing: Text('${value.length} unit', style: context.text.labelMedium?.copyWith(color: p.textMuted)),
+                    ),
+                    const SizedBox(height: 8),
                     SingleChildScrollView(
                       scrollDirection: Axis.horizontal,
                       child: Row(
@@ -136,15 +128,17 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen> {
                     ),
                     const SizedBox(height: 12),
                     _UnitCard(machine: selected),
-                    const SizedBox(height: 16),
+                    const SizedBox(height: 12),
                     _CapacityRow(machine: selected),
-                    const SizedBox(height: 16),
+                    const SizedBox(height: 12),
+                    _WeeklyWeightCard(state: dailyWeights, onRetry: () => ref.invalidate(adminDailyWeightsProvider)),
+                    const SizedBox(height: 12),
                     _Diagnostics(machine: selected),
-                    const SizedBox(height: 16),
+                    const SizedBox(height: 12),
                     const _RatesConfig(),
-                    const SizedBox(height: 16),
+                    const SizedBox(height: 12),
                     _Controls(machine: selected),
-                    const SizedBox(height: 16),
+                    const SizedBox(height: 12),
                     _TelemetryLog(machineId: selected.deviceId),
                   ],
                 );

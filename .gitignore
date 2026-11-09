@@ -36,7 +36,9 @@ migrate_working_dir/
 /firmware/esp32-b/sdkconfig
 /firmware/esp32-b/sdkconfig.old
 /firmware/esp32-b-arduino/esp32_b/secrets.h
+/firmware/esp32-b-arduino/mqtt_test/secrets.h
 /firmware/esp32-b-arduino/esp32_b/build/
+/firmware/esp32-b-arduino/mqtt_test/build/
 /coverage/
 
 # Symbolication related

@@ -1,0 +1,181 @@
+<mxfile host="app.diagrams.net" modified="2026-11-04T06:45:00.000Z" agent="Copilot" version="24.7.17" type="device">
+  <diagram id="smartbin-system" name="System Design">
+    <mxGraphModel dx="1600" dy="1080" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1600" pageHeight="1080" math="0" shadow="0">
+      <root>
+        <mxCell id="0"/>
+        <mxCell id="1" parent="0"/>
+        <mxCell id="title" value="SMARTBIN | SYSTEM DESIGN" style="text;html=1;align=left;verticalAlign=middle;fontSize=26;fontStyle=1;fontColor=#173B36;spacingLeft=4;" vertex="1" parent="1">
+          <mxGeometry x="40" y="25" width="1000" height="45" as="geometry"/>
+        </mxCell>
+        <mxCell id="subtitle" value="Arsitektur aktual dari source code — Flutter, NestJS, MySQL, MongoDB, MQTT, dan firmware ESP32" style="text;html=1;align=left;verticalAlign=middle;fontSize=14;fontColor=#52645F;spacingLeft=4;" vertex="1" parent="1">
+          <mxGeometry x="40" y="68" width="1300" height="28" as="geometry"/>
+        </mxCell>
+        <mxCell id="legend" value="━━ Alur aktif    - - -&gt; Integrasi yang belum tersedia / komponen eksternal    |    HTTPS REST / SSE    |    WSS MQTT + TLS" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#F4F7F5;strokeColor=#CFD8D3;fontSize=12;fontColor=#52645F;align=left;spacingLeft=12;" vertex="1" parent="1">
+          <mxGeometry x="40" y="100" width="1500" height="34" as="geometry"/>
+        </mxCell>
+
+        <mxCell id="actors" value="PENGGUNA" style="swimlane;html=1;rounded=1;startSize=34;horizontal=1;fillColor=#F7F8F7;swimlaneFillColor=#F7F8F7;strokeColor=#B9C9C1;fontColor=#173B36;fontStyle=1;fontSize=14;collapsible=0;" vertex="1" parent="1">
+          <mxGeometry x="40" y="160" width="190" height="350" as="geometry"/>
+        </mxCell>
+        <mxCell id="student" value="Mahasiswa&#xa;Aplikasi: akun, kartu,&#xa;poin, setoran, mesin" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#9DB5A8;fontSize=13;fontColor=#243B35;arcSize=12;" vertex="1" parent="actors">
+          <mxGeometry x="18" y="60" width="154" height="88" as="geometry"/>
+        </mxCell>
+        <mxCell id="admin" value="Admin / Teknisi&#xa;Kelola akun, tarif, mesin,&#xa;dan riwayat operasional" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#9DB5A8;fontSize=13;fontColor=#243B35;arcSize=12;" vertex="1" parent="actors">
+          <mxGeometry x="18" y="170" width="154" height="88" as="geometry"/>
+        </mxCell>
+        <mxCell id="ktp" value="Kartu e-KTP / NFC&#xa;UID dibaca lokal oleh Android&#xa;atau PN532; bukan data KTP" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFF8E8;strokeColor=#D6B86A;fontSize=12;fontColor=#594A20;arcSize=12;" vertex="1" parent="actors">
+          <mxGeometry x="18" y="275" width="154" height="55" as="geometry"/>
+        </mxCell>
+
+        <mxCell id="mobile" value="APLIKASI FLUTTER" style="swimlane;html=1;rounded=1;startSize=34;horizontal=1;fillColor=#F3FAF5;swimlaneFillColor=#F3FAF5;strokeColor=#8DB59C;fontColor=#173B36;fontStyle=1;fontSize=14;collapsible=0;" vertex="1" parent="1">
+          <mxGeometry x="270" y="160" width="340" height="570" as="geometry"/>
+        </mxCell>
+        <mxCell id="screens" value="UI: Mahasiswa + Admin&#xa;Login / registrasi • KTP • poin&#xa;Riwayat • mesin • pengaturan" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#8DB59C;fontSize=13;fontColor=#243B35;arcSize=12;" vertex="1" parent="mobile">
+          <mxGeometry x="24" y="55" width="292" height="80" as="geometry"/>
+        </mxCell>
+        <mxCell id="state" value="State &amp; navigasi&#xa;Riverpod • go_router" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#E7F4EA;strokeColor=#8DB59C;fontSize=13;fontColor=#243B35;arcSize=12;" vertex="1" parent="mobile">
+          <mxGeometry x="24" y="160" width="292" height="60" as="geometry"/>
+        </mxCell>
+        <mxCell id="repository" value="SmartbinRepository&#xa;API repository (default) / mock (opsional)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#E7F4EA;strokeColor=#8DB59C;fontSize=13;fontColor=#243B35;arcSize=12;" vertex="1" parent="mobile">
+          <mxGeometry x="24" y="245" width="292" height="68" as="geometry"/>
+        </mxCell>
+        <mxCell id="secure" value="Secure storage&#xa;Access + refresh token" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFF8E8;strokeColor=#D6B86A;fontSize=12;fontColor=#594A20;arcSize=12;" vertex="1" parent="mobile">
+          <mxGeometry x="24" y="345" width="138" height="58" as="geometry"/>
+        </mxCell>
+        <mxCell id="prefs" value="Preferensi lokal&#xa;SharedPreferences" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#8DB59C;fontSize=12;fontColor=#243B35;arcSize=12;" vertex="1" parent="mobile">
+          <mxGeometry x="178" y="345" width="138" height="58" as="geometry"/>
+        </mxCell>
+        <mxCell id="nfcReader" value="NFC reader&#xa;Android saja; baca UID" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFF8E8;strokeColor=#D6B86A;fontSize=12;fontColor=#594A20;arcSize=12;" vertex="1" parent="mobile">
+          <mxGeometry x="24" y="438" width="138" height="58" as="geometry"/>
+        </mxCell>
+        <mxCell id="mobileNote" value="Tidak mengakses broker / mesin langsung. Poin dihitung backend." style="text;html=1;align=left;verticalAlign=middle;fontSize=11;fontColor=#52645F;whiteSpace=wrap;" vertex="1" parent="mobile">
+          <mxGeometry x="24" y="510" width="292" height="35" as="geometry"/>
+        </mxCell>
+
+        <mxCell id="backend" value="BACKEND | DOCKER COMPOSE" style="swimlane;html=1;rounded=1;startSize=34;horizontal=1;fillColor=#F1F6FB;swimlaneFillColor=#F1F6FB;strokeColor=#88A9C6;fontColor=#173B36;fontStyle=1;fontSize=14;collapsible=0;" vertex="1" parent="1">
+          <mxGeometry x="650" y="160" width="450" height="570" as="geometry"/>
+        </mxCell>
+        <mxCell id="api" value="NestJS REST API&#xa;HTTPS • /api/v1 • JWT access / refresh&#xa;Validasi DTO • throttling • exception filter" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#88A9C6;fontSize=13;fontColor=#243B35;arcSize=12;" vertex="1" parent="backend">
+          <mxGeometry x="24" y="55" width="402" height="82" as="geometry"/>
+        </mxCell>
+        <mxCell id="business" value="SmartbinService&#xa;Auth • user/card • deposit &amp; points ledger&#xa;Rate • admin • machine metadata" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#E8F0F8;strokeColor=#88A9C6;fontSize=13;fontColor=#243B35;arcSize=12;" vertex="1" parent="backend">
+          <mxGeometry x="24" y="160" width="402" height="78" as="geometry"/>
+        </mxCell>
+        <mxCell id="telemetry" value="MachineTelemetryService&#xa;MQTT telemetry ingestion + command&#xa;MongoDB persistence • SSE realtime" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#E8F0F8;strokeColor=#88A9C6;fontSize=13;fontColor=#243B35;arcSize=12;" vertex="1" parent="backend">
+          <mxGeometry x="24" y="270" width="402" height="78" as="geometry"/>
+        </mxCell>
+        <mxCell id="capture" value="CaptureStorageService&#xa;Validasi foto • simpan di volume persisten&#xa;Capture endpoint: machine key; akses foto: JWT" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#E8F0F8;strokeColor=#88A9C6;fontSize=12;fontColor=#243B35;arcSize=12;" vertex="1" parent="backend">
+          <mxGeometry x="24" y="380" width="402" height="78" as="geometry"/>
+        </mxCell>
+        <mxCell id="backendNote" value="NestJS berjalan pada Node.js; API mengekspos port 3000." style="text;html=1;align=left;verticalAlign=middle;fontSize=11;fontColor=#52645F;whiteSpace=wrap;" vertex="1" parent="backend">
+          <mxGeometry x="24" y="485" width="402" height="35" as="geometry"/>
+        </mxCell>
+
+        <mxCell id="data" value="PERSISTENSI" style="swimlane;html=1;rounded=1;startSize=34;horizontal=1;fillColor=#FBF7EF;swimlaneFillColor=#FBF7EF;strokeColor=#C6AA73;fontColor=#594A20;fontStyle=1;fontSize=14;collapsible=0;" vertex="1" parent="1">
+          <mxGeometry x="1140" y="160" width="400" height="570" as="geometry"/>
+        </mxCell>
+        <mxCell id="mysql" value="MySQL 8.4 | data transaksional&#xa;users • cards • deposits • point_ledger&#xa;machines metadata • rates • notifications&#xa;refresh_sessions" style="shape=cylinder;whiteSpace=wrap;html=1;boundedLbl=1;backgroundOutline=1;size=15;fillColor=#FFF8E8;strokeColor=#C6AA73;fontSize=13;fontColor=#423719;" vertex="1" parent="data">
+          <mxGeometry x="30" y="65" width="340" height="125" as="geometry"/>
+        </mxCell>
+        <mxCell id="mongo" value="MongoDB 8 | telemetry realtime&#xa;machine_events (retensi TTL 90 hari)&#xa;machine_latest (snapshot terbaru)&#xa;machine_commands" style="shape=cylinder;whiteSpace=wrap;html=1;boundedLbl=1;backgroundOutline=1;size=15;fillColor=#FFF8E8;strokeColor=#C6AA73;fontSize=13;fontColor=#423719;" vertex="1" parent="data">
+          <mxGeometry x="30" y="235" width="340" height="125" as="geometry"/>
+        </mxCell>
+        <mxCell id="volumes" value="Volume persisten&#xa;MySQL data • MongoDB data/config&#xa;Foto setoran • log API" style="shape=cylinder;whiteSpace=wrap;html=1;boundedLbl=1;backgroundOutline=1;size=15;fillColor=#FFFFFF;strokeColor=#C6AA73;fontSize=13;fontColor=#423719;" vertex="1" parent="data">
+          <mxGeometry x="30" y="405" width="340" height="105" as="geometry"/>
+        </mxCell>
+        <mxCell id="dataNote" value="MySQL untuk akun &amp; transaksi; MongoDB untuk event mesin / snapshot." style="text;html=1;align=left;verticalAlign=middle;fontSize=11;fontColor=#52645F;whiteSpace=wrap;" vertex="1" parent="data">
+          <mxGeometry x="30" y="525" width="340" height="30" as="geometry"/>
+        </mxCell>
+
+        <mxCell id="devices" value="UNIT SMARTBIN | FIRMWARE / PERANGKAT" style="swimlane;html=1;rounded=1;startSize=34;horizontal=1;fillColor=#F4F8F6;swimlaneFillColor=#F4F8F6;strokeColor=#9DB5A8;fontColor=#173B36;fontStyle=1;fontSize=14;collapsible=0;" vertex="1" parent="1">
+          <mxGeometry x="270" y="770" width="830" height="255" as="geometry"/>
+        </mxCell>
+        <mxCell id="espA" value="ESP32-A / AI / aktuator&#xa;Perangkat eksternal; firmware AI&#xa;tidak ada di repository ini" style="rounded=1;whiteSpace=wrap;html=1;dashed=1;fillColor=#FFFFFF;strokeColor=#A7B2AD;fontSize=12;fontColor=#52645F;arcSize=12;" vertex="1" parent="devices">
+          <mxGeometry x="24" y="70" width="205" height="83" as="geometry"/>
+        </mxCell>
+        <mxCell id="espB" value="ESP32-B (esp2)&#xa;PN532 • HMAC UID di perangkat&#xa;Wi-Fi • heartbeat / auth / command" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#E7F4EA;strokeColor=#8DB59C;fontSize=12;fontColor=#243B35;arcSize=12;" vertex="1" parent="devices">
+          <mxGeometry x="275" y="70" width="225" height="83" as="geometry"/>
+        </mxCell>
+        <mxCell id="deviceNote" value="Firmware ESP32-B adalah tahap uji; status heartbeat melaporkan ai_online=false. Pembacaan sensor / aktuator produksi belum terintegrasi." style="text;html=1;align=left;verticalAlign=middle;fontSize=11;fontColor=#52645F;whiteSpace=wrap;" vertex="1" parent="devices">
+          <mxGeometry x="24" y="175" width="770" height="45" as="geometry"/>
+        </mxCell>
+
+        <mxCell id="broker" value="BROKER MQTT EKSTERNAL" style="swimlane;html=1;rounded=1;startSize=34;horizontal=1;fillColor=#F6F1FB;swimlaneFillColor=#F6F1FB;strokeColor=#A58BC2;fontColor=#493B5A;fontStyle=1;fontSize=14;collapsible=0;" vertex="1" parent="1">
+          <mxGeometry x="1140" y="770" width="400" height="255" as="geometry"/>
+        </mxCell>
+        <mxCell id="mqtt" value="WSS / TLS :443&#xa;MQTT topics: telemetry/auth, /deposit, /status&#xa;command/auth, /deposit, /control&#xa;Broker: mqtt-smartbin.ramadhanjp.my.id" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#A58BC2;fontSize=12;fontColor=#332942;arcSize=12;" vertex="1" parent="broker">
+          <mxGeometry x="22" y="62" width="356" height="106" as="geometry"/>
+        </mxCell>
+        <mxCell id="mqttNote" value="API subscribe telemetry/* dan publish balasan / command." style="text;html=1;align=left;verticalAlign=middle;fontSize=11;fontColor=#52645F;whiteSpace=wrap;" vertex="1" parent="broker">
+          <mxGeometry x="22" y="185" width="356" height="35" as="geometry"/>
+        </mxCell>
+
+        <mxCell id="aiIntegration" value="Integrasi AI / unggah foto belum terpasang di firmware repository. API POST /captures sudah tersedia untuk pengirim mesin terautentikasi." style="shape=note;whiteSpace=wrap;html=1;size=18;fillColor=#FFF8E8;strokeColor=#D6B86A;fontSize=12;fontColor=#594A20;" vertex="1" parent="1">
+          <mxGeometry x="40" y="565" width="190" height="150" as="geometry"/>
+        </mxCell>
+        <mxCell id="pushNote" value="FCM / push notification belum dikonfigurasi." style="shape=note;whiteSpace=wrap;html=1;size=14;fillColor=#F7F8F7;strokeColor=#B9C9C1;fontSize=11;fontColor=#52645F;" vertex="1" parent="1">
+          <mxGeometry x="1140" y="600" width="400" height="82" as="geometry"/>
+        </mxCell>
+
+        <mxCell id="e_user" value="gunakan" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#71847A;fontSize=11;fontColor=#52645F;endArrow=block;endFill=1;" edge="1" parent="1" source="student" target="screens">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="e_admin" value="gunakan" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#71847A;fontSize=11;fontColor=#52645F;endArrow=block;endFill=1;" edge="1" parent="1" source="admin" target="screens">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="e_screens_state" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#71847A;endArrow=block;endFill=1;" edge="1" parent="1" source="screens" target="state">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="e_state_repository" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#71847A;endArrow=block;endFill=1;" edge="1" parent="1" source="state" target="repository">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="e_repository_api" value="HTTPS REST /api/v1&#xa;JWT • token refresh" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#397A57;fontSize=11;fontColor=#315E45;endArrow=block;endFill=1;startArrow=block;startFill=1;" edge="1" parent="1" source="repository" target="api">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="e_realtime" value="SSE /machines/realtime&#xa;REST fallback polling" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#397A57;fontSize=11;fontColor=#315E45;endArrow=block;endFill=1;startArrow=block;startFill=1;" edge="1" parent="1" source="telemetry" target="repository">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="e_nfc" value="baca UID" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#B28A2E;fontSize=10;fontColor=#725A20;endArrow=block;endFill=1;" edge="1" parent="1" source="ktp" target="nfcReader">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="e_secure" value="token" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#B28A2E;fontSize=10;fontColor=#725A20;endArrow=block;endFill=1;startArrow=block;startFill=1;" edge="1" parent="1" source="repository" target="secure">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="e_api_business" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#71847A;endArrow=block;endFill=1;" edge="1" parent="1" source="api" target="business">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="e_api_telemetry" value="REST / SSE" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#71847A;fontSize=10;fontColor=#52645F;endArrow=block;endFill=1;" edge="1" parent="1" source="api" target="telemetry">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="e_api_capture" value="upload / photo read" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#71847A;fontSize=10;fontColor=#52645F;endArrow=block;endFill=1;startArrow=block;startFill=1;" edge="1" parent="1" source="api" target="capture">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="e_mysql" value="TypeORM" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#9A772D;fontSize=11;fontColor=#725A20;endArrow=block;endFill=1;startArrow=block;startFill=1;" edge="1" parent="1" source="business" target="mysql">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="e_mongo" value="MongoDB driver" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#9A772D;fontSize=11;fontColor=#725A20;endArrow=block;endFill=1;startArrow=block;startFill=1;" edge="1" parent="1" source="telemetry" target="mongo">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="e_capture_volume" value="foto persisten" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#9A772D;fontSize=10;fontColor=#725A20;endArrow=block;endFill=1;" edge="1" parent="1" source="capture" target="volumes">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="e_uart" value="UART" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#71847A;fontSize=11;fontColor=#52645F;endArrow=block;endFill=1;startArrow=block;startFill=1;" edge="1" parent="1" source="espA" target="espB">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="e_esp_mqtt" value="Wi-Fi • WSS/TLS&#xa;publish telemetry / subscribe command" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#76579A;fontSize=11;fontColor=#594A70;endArrow=block;endFill=1;startArrow=block;startFill=1;" edge="1" parent="1" source="espB" target="mqtt">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="e_api_broker" value="WSS/TLS • MQTT&#xa;subscribe telemetry; publish command" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#76579A;fontSize=11;fontColor=#594A70;endArrow=block;endFill=1;startArrow=block;startFill=1;" edge="1" parent="1" source="telemetry" target="mqtt">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="e_ai_capture" value="POST /captures&#xa;machine key + image" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;dashed=1;strokeColor=#B28A2E;fontSize=11;fontColor=#725A20;endArrow=block;endFill=1;" edge="1" parent="1" source="espA" target="capture">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+
+        <mxCell id="footer" value="Sumber implementasi: lib/ • backend/src/ • backend/docker-compose.yml • firmware/esp32-b/ | Status gambar: komponen putus-putus menandai integrasi yang belum tersedia." style="text;html=1;align=left;verticalAlign=middle;fontSize=11;fontColor=#66756F;" vertex="1" parent="1">
+          <mxGeometry x="40" y="1040" width="1500" height="24" as="geometry"/>
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

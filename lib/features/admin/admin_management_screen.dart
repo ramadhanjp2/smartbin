@@ -48,7 +48,7 @@ class _AdminManagementScreenState extends ConsumerState<AdminManagementScreen> {
     return Scaffold(
       appBar: const SmartbinAppBar(title: 'Manajemen Admin', showBack: true),
       body: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
+        padding: const EdgeInsets.fromLTRB(20, 16, 20, 32),
         children: [
           const SizedBox(height: 4),
           switch (_tab) {
