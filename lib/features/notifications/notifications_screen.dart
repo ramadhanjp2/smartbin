@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import '../../core/format/formatters.dart';
 import '../../core/theme/app_theme.dart';
@@ -44,6 +45,29 @@ class _NotificationsScreenState extends ConsumerState<NotificationsScreen> {
     }
   }
 
+  String? _destinationFor(AppNotification notification) {
+    final user = ref.read(currentUserProvider);
+    switch (notification.kind) {
+      case NotificationKind.deposit:
+        final id = notification.depositId;
+        return id == null || id.isEmpty ? null : '/deposit/${Uri.encodeComponent(id)}';
+      case NotificationKind.card:
+        return '/profile';
+      case NotificationKind.sync:
+        final heldPoints = notification.tag?.toLowerCase() == 'tertahan' || notification.body.toLowerCase().contains('belum tertaut');
+        return heldPoints && user?.isCardLinked == false ? '/link-ktp' : null;
+      case NotificationKind.machine:
+        return '/machines';
+      case NotificationKind.achievement:
+        return null;
+    }
+  }
+
+  Future<void> _openNotification(AppNotification notification, String destination) async {
+    if (!notification.read) await _markRead(notification);
+    if (mounted) context.push(destination);
+  }
+
   @override
   Widget build(BuildContext context) {
     final p = context.palette;
@@ -78,9 +102,17 @@ class _NotificationsScreenState extends ConsumerState<NotificationsScreen> {
               AsyncValue(:final value?) => Column(
                 children: [
                   for (final notification in value)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 12),
-                      child: _NotificationCard(notification: notification, onTap: () => _markRead(notification)),
+                    Builder(
+                      builder: (context) {
+                        final destination = _destinationFor(notification);
+                        return Padding(
+                          padding: const EdgeInsets.only(bottom: 12),
+                          child: _NotificationCard(
+                            notification: notification,
+                            onTap: destination == null ? null : () => _openNotification(notification, destination),
+                          ),
+                        );
+                      },
                     ),
                 ],
               ),
@@ -95,10 +127,10 @@ class _NotificationsScreenState extends ConsumerState<NotificationsScreen> {
 }
 
 class _NotificationCard extends StatelessWidget {
-  const _NotificationCard({required this.notification, required this.onTap});
+  const _NotificationCard({required this.notification, this.onTap});
 
   final AppNotification notification;
-  final VoidCallback onTap;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
@@ -163,6 +195,7 @@ class _NotificationCard extends StatelessWidget {
               ],
             ),
           ),
+          if (onTap != null) ...[const SizedBox(width: 8), Icon(Icons.chevron_right, color: p.textMuted)],
         ],
       ),
     );

@@ -26,6 +26,7 @@ class LinkKtpScreen extends ConsumerStatefulWidget {
 
 class _LinkKtpScreenState extends ConsumerState<LinkKtpScreen> with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   late final _pulse = AnimationController(vsync: this, duration: const Duration(milliseconds: 1600))..repeat();
+  late final NfcReader _nfcReader;
   _Phase _phase = _Phase.idle;
   NfcAvailability? _nfc;
   String? _availabilityError;
@@ -35,6 +36,7 @@ class _LinkKtpScreenState extends ConsumerState<LinkKtpScreen> with SingleTicker
   @override
   void initState() {
     super.initState();
+    _nfcReader = ref.read(nfcReaderProvider);
     WidgetsBinding.instance.addObserver(this);
     _checkAvailability();
   }
@@ -46,7 +48,7 @@ class _LinkKtpScreenState extends ConsumerState<LinkKtpScreen> with SingleTicker
 
   Future<void> _checkAvailability() async {
     try {
-      final availability = await ref.read(nfcReaderProvider).availability();
+      final availability = await _nfcReader.availability();
       if (mounted) {
         setState(() {
           _nfc = availability;
@@ -63,7 +65,7 @@ class _LinkKtpScreenState extends ConsumerState<LinkKtpScreen> with SingleTicker
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    unawaited(ref.read(nfcReaderProvider).cancel());
+    unawaited(_nfcReader.cancel());
     _pulse.dispose();
     super.dispose();
   }
@@ -74,7 +76,7 @@ class _LinkKtpScreenState extends ConsumerState<LinkKtpScreen> with SingleTicker
       _error = null;
     });
     try {
-      final uid = await ref.read(nfcReaderProvider).readUid();
+      final uid = await _nfcReader.readUid();
       if (!mounted) return;
       setState(() => _phase = _Phase.linking);
       final result = await ref.read(authProvider.notifier).linkCard(uid);

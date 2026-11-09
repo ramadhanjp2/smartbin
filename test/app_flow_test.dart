@@ -29,7 +29,7 @@ Future<void> _loadFonts() async {
 
 Future<void> _settle(WidgetTester tester, {int frames = 15}) async {
   for (var i = 0; i < frames; i++) {
-    await tester.pump(const Duration(milliseconds: 100));
+    await tester.pump(const Duration(milliseconds: 400));
   }
 }
 
@@ -82,6 +82,50 @@ void main() {
     expect(find.text('3 Belum Dibaca'), findsOneWidget);
     expect(find.text('Setoran Berhasil Diverifikasi! 🎉'), findsOneWidget);
     expect(find.text('Status Mesin SmartBIN'), findsNothing);
+  });
+
+  testWidgets('notifikasi setoran membuka detail setoran terkait', (tester) async {
+    final container = await _start(tester);
+    await _login(tester, '1234567890123456', 'smartbin123');
+    await tester.tap(find.byTooltip('Notifikasi, 3 belum dibaca'));
+    await _settle(tester);
+
+    await tester.tap(find.text('Setoran Berhasil Diverifikasi! 🎉'));
+    await _settle(tester);
+
+    expect(find.text('Detail Transaksi'), findsOneWidget);
+    expect(find.text('Setoran Sampah Anorganik (Botol Plastik PET)'), findsOneWidget);
+    expect(find.byTooltip('Notifikasi, 2 belum dibaca'), findsOneWidget);
+    container.read(routerProvider).pop();
+    await _settle(tester);
+    expect(find.text('2 Belum Dibaca'), findsOneWidget);
+  });
+
+  testWidgets('notifikasi poin tertahan membuka tautkan KTP hanya bila kartu belum tertaut', (tester) async {
+    await _start(tester);
+    await _login(tester, '1234567890123456', 'smartbin123');
+    await tester.tap(find.byTooltip('Notifikasi, 3 belum dibaca'));
+    await _settle(tester);
+
+    await tester.tap(find.text('Poin Tertahan Telah Disimpan Aman'));
+    await _settle(tester);
+
+    expect(find.text('Mulai Pindai NFC'), findsOneWidget);
+  });
+
+  testWidgets('notifikasi pencapaian tetap informasi tanpa tujuan layar', (tester) async {
+    await _start(tester);
+    await _login(tester, '1234567890123456', 'smartbin123');
+    await tester.tap(find.byTooltip('Notifikasi, 3 belum dibaca'));
+    await _settle(tester);
+
+    final achievement = find.text('Pencapaian SmartBIN Level 2! 🌱');
+    await tester.ensureVisible(achievement);
+    await tester.tap(achievement);
+    await _settle(tester);
+
+    expect(find.text('Pencapaian SmartBIN Level 2! 🌱'), findsOneWidget);
+    expect(find.text('3 Belum Dibaca'), findsOneWidget);
   });
 
   testWidgets('onboarding → login → semua tab → tautkan KTP', (tester) async {
