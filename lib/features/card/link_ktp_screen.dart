@@ -221,11 +221,33 @@ class _LinkKtpScreenState extends ConsumerState<LinkKtpScreen> with SingleTicker
                       const SizedBox(width: 10),
                       Expanded(
                         child: Text(
-                          'Posisikan kartu dekat kamera belakang ponsel',
+                          'Tempelkan e-KTP di bagian belakang ponsel',
                           style: context.text.labelMedium?.copyWith(color: p.textSecondary),
                         ),
                       ),
                     ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 16),
+          Container(
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: p.errorSoft,
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: p.error.withValues(alpha: 0.28)),
+            ),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Icon(Icons.warning_amber_rounded, color: p.error, size: 20),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    'Posisi NFC setiap ponsel bisa berbeda. Coba geser kartu perlahan lalu tahan beberapa detik di area belakang ponsel.',
+                    style: context.text.bodySmall?.copyWith(color: p.textPrimary, height: 1.45),
                   ),
                 ),
               ],
