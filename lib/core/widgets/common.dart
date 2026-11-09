@@ -8,11 +8,12 @@ import '../theme/app_theme.dart';
 
 /// App bar bergaya Stitch: logo, "SmartBIN" + nama layar, lonceng notifikasi, avatar.
 class SmartbinAppBar extends ConsumerWidget implements PreferredSizeWidget {
-  const SmartbinAppBar({super.key, required this.title, this.showBack = false, this.actions});
+  const SmartbinAppBar({super.key, required this.title, this.showBack = false, this.actions, this.onBack});
 
   final String title;
   final bool showBack;
   final List<Widget>? actions;
+  final VoidCallback? onBack;
 
   @override
   Size get preferredSize => const Size.fromHeight(68);
@@ -31,7 +32,7 @@ class SmartbinAppBar extends ConsumerWidget implements PreferredSizeWidget {
           ? IconButton(
               tooltip: 'Kembali',
               icon: const Icon(Icons.arrow_back),
-              onPressed: () => context.canPop() ? context.pop() : context.go('/home'),
+              onPressed: onBack ?? () => context.canPop() ? context.pop() : context.go('/home'),
             )
           : null,
       title: Row(

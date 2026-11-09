@@ -40,7 +40,7 @@ final routerProvider = Provider<GoRouter>((ref) {
       if (user == null) return (_guestRoutes.contains(loc) && loc != '/onboarding') ? null : '/login';
       if (auth.needsCardSetup) return loc == '/link-ktp' ? null : '/link-ktp';
       if (_guestRoutes.contains(loc)) return user.role == UserRole.admin ? '/admin' : '/home';
-      if (loc == '/admin' && user.role != UserRole.admin) return '/home';
+      if (loc.startsWith('/admin') && user.role != UserRole.admin) return '/home';
       return null;
     },
     routes: [

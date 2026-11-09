@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
@@ -46,7 +47,7 @@ class _AdminManagementScreenState extends ConsumerState<AdminManagementScreen> {
     final machines = ref.watch(machinesProvider);
     final users = ref.watch(adminUsersProvider);
     return Scaffold(
-      appBar: const SmartbinAppBar(title: 'Manajemen Admin', showBack: true),
+      appBar: SmartbinAppBar(title: 'Manajemen Admin', showBack: true, onBack: () => context.go('/admin')),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(20, 16, 20, 32),
         children: [

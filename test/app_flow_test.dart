@@ -251,6 +251,20 @@ void main() {
     await _shot('12_admin');
   });
 
+  testWidgets('kembali dari menu admin tetap membuka dashboard admin', (tester) async {
+    await _start(tester);
+    await _login(tester, 'admin@smartbin.id', 'admin1234');
+
+    await tester.tap(find.text('Pengguna'));
+    await _settle(tester);
+    expect(find.text('Manajemen Admin'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('Kembali'));
+    await _settle(tester);
+    expect(find.text('Dashboard Admin'), findsOneWidget);
+    expect(find.text('Beranda'), findsNothing);
+  });
+
   testWidgets('menu mesin hanya menampilkan satu unit tanpa lokasi', (tester) async {
     final c = await _start(tester);
     await _login(tester, '2106728190', 'smartbin123');

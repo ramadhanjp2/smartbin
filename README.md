@@ -90,6 +90,25 @@ subst S: /D
 
 Dengan cara ini, selalu panggil `flutter.bat` lewat path lengkap `S:\...`. Perintah `flutter` biasa tetap mengarah ke SDK di path yang ada spasinya.
 
+Untuk build Android, path project dan `flutter.sdk` di `android/local.properties` juga harus memakai drive yang sama. Jika project dibuka lewat `S:`, sementara `flutter.sdk` masih menunjuk ke `D:\Polijesip\APK MOBILE\...`, Gradle dapat menghilangkan asset Flutter dari APK release. Contoh build release yang menyamakan path dan membundel seluruh font Material Icons:
+
+```powershell
+subst S: "D:\Polijesip\APK MOBILE"
+Set-Location S:\smartbin
+$localProperties = "android\local.properties"
+$original = [IO.File]::ReadAllText($localProperties)
+try {
+  $updated = [regex]::Replace($original, '(?m)^flutter\.sdk=.*$', 'flutter.sdk=S:\flutter-develop\flutter')
+  [IO.File]::WriteAllText($localProperties, $updated)
+  & "S:\flutter-develop\flutter\bin\flutter.bat" build apk --release --no-tree-shake-icons --dart-define=FCM_ENABLED=true
+  if ($LASTEXITCODE -ne 0) { throw "Flutter release build failed with exit code $LASTEXITCODE" }
+} finally {
+  [IO.File]::WriteAllText($localProperties, $original)
+  Set-Location D:\
+  subst S: /D
+}
+```
+
 ### JAVA_HOME
 
 Kalau muncul `JAVA_HOME is not set`, arahkan ke JDK bawaan Android Studio:
