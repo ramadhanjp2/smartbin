@@ -7,7 +7,7 @@ CREATE TABLE IF NOT EXISTS machine_devices (
   UNIQUE KEY uq_machine_devices_machine_role (machine_id, role),
   CONSTRAINT fk_machine_devices_machine
     FOREIGN KEY (machine_id) REFERENCES machines (id) ON DELETE CASCADE
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+) ENGINE=InnoDB;
 
 INSERT INTO machine_devices (device_id, machine_id, role)
 SELECT 'esp1', id, 'CONTROLLER'
