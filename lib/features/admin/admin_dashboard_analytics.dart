@@ -160,41 +160,102 @@ class _WeeklyWeightCard extends StatelessWidget {
   }
 }
 
-class _WeeklyWeightChart extends StatelessWidget {
+class _WeeklyWeightChart extends StatefulWidget {
   const _WeeklyWeightChart({required this.weights});
   final List<DailyWeight> weights;
 
   @override
+  State<_WeeklyWeightChart> createState() => _WeeklyWeightChartState();
+}
+
+class _WeeklyWeightChartState extends State<_WeeklyWeightChart> {
+  int? _selectedIndex;
+
+  void _selectAt(double dx, double width, int count) {
+    if (count < 2) {
+      setState(() => _selectedIndex = 0);
+      return;
+    }
+
+    const leftInset = 42.0;
+    const rightInset = 12.0;
+    final plotWidth = (width - leftInset - rightInset).clamp(1.0, double.infinity);
+    final index = ((dx - leftInset).clamp(0.0, plotWidth) / plotWidth * (count - 1)).round();
+    setState(() => _selectedIndex = index);
+  }
+
+  @override
   Widget build(BuildContext context) {
     final p = context.palette;
-    final sorted = [...weights]..sort((a, b) => a.date.compareTo(b.date));
+    final sorted = [...widget.weights]..sort((a, b) => a.date.compareTo(b.date));
     final visible = sorted.length > 7 ? sorted.sublist(sorted.length - 7) : sorted;
     final values = [for (final day in visible) day.weightKg];
     final total = values.fold<double>(0, (sum, value) => sum + value);
+    final selectedIndex = (_selectedIndex ?? visible.length - 1).clamp(0, visible.length - 1).toInt();
+    final selected = visible[selectedIndex];
+    final selectedDate = intl.DateFormat('EEEE, d MMMM', 'id_ID').format(selected.date);
+
     return Semantics(
       label: 'Grafik berat setoran tujuh hari, total ${total.toStringAsFixed(1)} kilogram',
+      value: '$selectedDate, ${selected.weightKg.toStringAsFixed(1)} kilogram',
+      liveRegion: true,
       child: Column(
         children: [
-          ExcludeSemantics(
-            child: SizedBox(
-              height: 132,
-              child: CustomPaint(
-                painter: _WeightChartPainter(values: values, lineColor: p.brand, gridColor: p.border),
-                child: const SizedBox.expand(),
-              ),
-            ),
-          ),
-          Row(
-            children: [
-              for (final day in visible)
-                Expanded(
-                  child: Text(
-                    DateFormat('E', 'id_ID').format(day.date),
-                    textAlign: TextAlign.center,
-                    style: context.text.labelSmall?.copyWith(color: p.textMuted),
+          LayoutBuilder(
+            builder: (context, constraints) {
+              return MouseRegion(
+                onHover: (event) => _selectAt(event.localPosition.dx, constraints.maxWidth, visible.length),
+                child: GestureDetector(
+                  key: const ValueKey('admin-deposit-trend-chart'),
+                  behavior: HitTestBehavior.opaque,
+                  onTapDown: (details) => _selectAt(details.localPosition.dx, constraints.maxWidth, visible.length),
+                  onPanUpdate: (details) => _selectAt(details.localPosition.dx, constraints.maxWidth, visible.length),
+                  child: SizedBox(
+                    height: 204,
+                    width: constraints.maxWidth,
+                    child: CustomPaint(
+                      painter: _WeightChartPainter(
+                        values: values,
+                        dates: [for (final day in visible) day.date],
+                        selectedIndex: selectedIndex,
+                        lineColor: p.brand,
+                        gridColor: p.border,
+                        labelColor: p.textMuted,
+                        textDirection: Directionality.of(context),
+                      ),
+                      child: const SizedBox.expand(),
+                    ),
                   ),
                 ),
-            ],
+              );
+            },
+          ),
+          const SizedBox(height: 8),
+          AnimatedSwitcher(
+            duration: const Duration(milliseconds: 150),
+            child: Container(
+              key: ValueKey(selected.date),
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              decoration: BoxDecoration(color: p.cardMuted, borderRadius: BorderRadius.circular(14)),
+              child: Row(
+                children: [
+                  Icon(Icons.touch_app_outlined, size: 18, color: p.brand),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      selectedDate,
+                      key: const ValueKey('admin-deposit-trend-date'),
+                      style: context.text.labelMedium?.copyWith(color: p.textSecondary),
+                    ),
+                  ),
+                  Text(
+                    '${selected.weightKg.toStringAsFixed(1)} kg',
+                    style: context.text.titleSmall?.copyWith(color: p.textPrimary, fontWeight: FontWeight.w800),
+                  ),
+                ],
+              ),
+            ),
           ),
         ],
       ),
@@ -203,25 +264,36 @@ class _WeeklyWeightChart extends StatelessWidget {
 }
 
 class _WeightChartPainter extends CustomPainter {
-  const _WeightChartPainter({required this.values, required this.lineColor, required this.gridColor});
+  const _WeightChartPainter({
+    required this.values,
+    required this.dates,
+    required this.selectedIndex,
+    required this.lineColor,
+    required this.gridColor,
+    required this.labelColor,
+    required this.textDirection,
+  });
   final List<double> values;
-  final Color lineColor;
-  final Color gridColor;
+  final List<DateTime> dates;
+  final int selectedIndex;
+  final Color lineColor, gridColor, labelColor;
+  final TextDirection textDirection;
 
   @override
   void paint(Canvas canvas, Size size) {
     if (values.isEmpty || size.isEmpty) return;
 
-    const horizontalInset = 7.0;
-    const topInset = 10.0;
-    const bottomInset = 10.0;
-    final left = horizontalInset;
-    final right = size.width - horizontalInset;
+    const leftInset = 42.0;
+    const rightInset = 12.0;
+    const topInset = 30.0;
+    const bottomInset = 30.0;
+    final left = leftInset;
+    final right = size.width - rightInset;
     final top = topInset;
     final bottom = size.height - bottomInset;
     final height = bottom - top;
     final maxValue = values.fold<double>(0, (max, value) => value > max ? value : max);
-    final scale = maxValue == 0 ? 1.0 : maxValue * 1.15;
+    final scale = maxValue <= 0 ? 1.0 : maxValue * 1.15;
 
     final gridPaint = Paint()
       ..color = gridColor.withValues(alpha: .6)
@@ -229,6 +301,16 @@ class _WeightChartPainter extends CustomPainter {
     for (var index = 0; index < 4; index++) {
       final y = top + height * index / 3;
       canvas.drawLine(Offset(left, y), Offset(right, y), gridPaint);
+      final tick = scale * (3 - index) / 3;
+      _drawText(
+        canvas,
+        tick.toStringAsFixed(scale < 10 ? 1 : 0),
+        Offset(0, y - 6),
+        color: labelColor,
+        fontSize: 10,
+        maxWidth: leftInset - 6,
+        align: TextAlign.right,
+      );
     }
 
     final points = [
@@ -238,6 +320,15 @@ class _WeightChartPainter extends CustomPainter {
           bottom - height * values[index].clamp(0.0, scale).toDouble() / scale,
         ),
     ];
+    final selected = points[selectedIndex.clamp(0, points.length - 1).toInt()];
+    canvas.drawLine(
+      Offset(selected.dx, top),
+      Offset(selected.dx, bottom),
+      Paint()
+        ..color = lineColor.withValues(alpha: .3)
+        ..strokeWidth = 1,
+    );
+
     final linePath = Path()..moveTo(points.first.dx, points.first.dy);
     for (final point in points.skip(1)) {
       linePath.lineTo(point.dx, point.dy);
@@ -264,15 +355,68 @@ class _WeightChartPainter extends CustomPainter {
         ..strokeJoin = StrokeJoin.round
         ..style = PaintingStyle.stroke,
     );
-    final dotPaint = Paint()..color = lineColor;
-    final centerPaint = Paint()..color = Colors.white;
-    for (final point in points) {
-      canvas.drawCircle(point, 4.5, dotPaint);
-      canvas.drawCircle(point, 2, centerPaint);
+    final dotPaint = Paint()..color = lineColor.withValues(alpha: .6);
+    for (var index = 0; index < points.length; index++) {
+      final point = points[index];
+      canvas.drawCircle(point, index == selectedIndex ? 7 : 4, dotPaint);
+      canvas.drawCircle(point, index == selectedIndex ? 3.5 : 2, Paint()..color = Colors.white);
+      _drawText(
+        canvas,
+        intl.DateFormat('E d', 'id_ID').format(dates[index]),
+        Offset(point.dx - 22, bottom + 8),
+        color: labelColor,
+        fontSize: 9,
+        maxWidth: 44,
+        align: TextAlign.center,
+      );
     }
+
+    final valueText = '${values[selectedIndex].toStringAsFixed(1)} kg';
+    final valuePainter = _textPainter(valueText, color: Colors.white, fontSize: 11, bold: true);
+    valuePainter.layout();
+    const bubbleHeight = 24.0;
+    final bubbleWidth = valuePainter.width + 16;
+    final bubbleLeft = (selected.dx - bubbleWidth / 2).clamp(left, right - bubbleWidth).toDouble();
+    final above = selected.dy - bubbleHeight - 12 >= top;
+    final bubbleTop = above ? selected.dy - bubbleHeight - 12 : selected.dy + 12;
+    final bubbleRect = RRect.fromRectAndRadius(Rect.fromLTWH(bubbleLeft, bubbleTop, bubbleWidth, bubbleHeight), const Radius.circular(8));
+    canvas.drawRRect(bubbleRect, Paint()..color = lineColor);
+    valuePainter.paint(canvas, Offset(bubbleLeft + 8, bubbleTop + (bubbleHeight - valuePainter.height) / 2));
   }
+
+  void _drawText(
+    Canvas canvas,
+    String text,
+    Offset offset, {
+    required Color color,
+    required double fontSize,
+    required double maxWidth,
+    TextAlign align = TextAlign.left,
+  }) {
+    final painter = _textPainter(text, color: color, fontSize: fontSize, align: align);
+    painter.layout(maxWidth: maxWidth);
+    painter.paint(canvas, offset);
+  }
+
+  TextPainter _textPainter(String text, {required Color color, required double fontSize, bool bold = false, TextAlign align = TextAlign.left}) =>
+      TextPainter(
+        text: TextSpan(
+          text: text,
+          style: TextStyle(color: color, fontSize: fontSize, fontWeight: bold ? FontWeight.w700 : FontWeight.normal),
+        ),
+        textDirection: textDirection,
+        textAlign: align,
+        maxLines: 1,
+        ellipsis: '…',
+      );
 
   @override
   bool shouldRepaint(covariant _WeightChartPainter oldDelegate) =>
-      oldDelegate.values != values || oldDelegate.lineColor != lineColor || oldDelegate.gridColor != gridColor;
+      oldDelegate.values != values ||
+      oldDelegate.dates != dates ||
+      oldDelegate.selectedIndex != selectedIndex ||
+      oldDelegate.lineColor != lineColor ||
+      oldDelegate.gridColor != gridColor ||
+      oldDelegate.labelColor != labelColor ||
+      oldDelegate.textDirection != textDirection;
 }

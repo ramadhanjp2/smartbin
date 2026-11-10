@@ -248,7 +248,23 @@ void main() {
     await _login(tester, 'admin@smartbin.id', 'admin1234');
     expect(find.text('Dashboard Admin'), findsOneWidget);
     expect(find.text('Konfigurasi Nilai Poin'), findsOneWidget);
+    expect(find.text('Pantau per Mesin'), findsNothing);
+    expect(find.byKey(const ValueKey('admin-deposit-trend-chart')), findsOneWidget);
     await _shot('12_admin');
+  });
+
+  testWidgets('grafik tren setoran menampilkan nilai titik saat disentuh', (tester) async {
+    await _start(tester, size: const Size(390, 2600));
+    await _login(tester, 'admin@smartbin.id', 'admin1234');
+
+    final dateLabel = find.byKey(const ValueKey('admin-deposit-trend-date'));
+    final initialDate = tester.widget<Text>(dateLabel).data;
+    final chart = tester.getRect(find.byKey(const ValueKey('admin-deposit-trend-chart')));
+    await tester.tapAt(Offset(chart.left + 42, chart.top + 100));
+    await tester.pumpAndSettle();
+
+    expect(tester.widget<Text>(dateLabel).data, isNot(initialDate));
+    expect(find.text('0.0 kg'), findsWidgets);
   });
 
   testWidgets('kembali dari menu admin tetap membuka dashboard admin', (tester) async {
