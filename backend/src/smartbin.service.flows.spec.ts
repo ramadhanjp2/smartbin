@@ -6,6 +6,7 @@ import { CaptureStorageService } from "./capture-storage.service";
 import { CardEntity } from "./entities/card.entity";
 import { DepositEntity } from "./entities/deposit.entity";
 import { MachineEntity } from "./entities/machine.entity";
+import { MachineDeviceEntity } from "./entities/machine-device.entity";
 import { NotificationEntity } from "./entities/notification.entity";
 import { PointLedgerEntity } from "./entities/point-ledger.entity";
 import { RateEntity } from "./entities/rate.entity";
@@ -20,6 +21,7 @@ type Mocks = Partial<{
   deposits: object;
   ledger: object;
   machines: object;
+  machineDevices: object;
   rates: object;
   notifications: object;
   sessions: object;
@@ -47,6 +49,7 @@ function build(
     (mocks.deposits ?? {}) as Repository<DepositEntity>,
     (mocks.ledger ?? {}) as Repository<PointLedgerEntity>,
     (mocks.machines ?? {}) as Repository<MachineEntity>,
+    (mocks.machineDevices ?? {}) as Repository<MachineDeviceEntity>,
     (mocks.rates ?? {}) as Repository<RateEntity>,
     (mocks.notifications ?? {}) as Repository<NotificationEntity>,
     (mocks.sessions ?? {}) as Repository<RefreshSessionEntity>,
@@ -54,12 +57,11 @@ function build(
     {} as JwtService,
     config,
     (mocks.captures ?? {}) as CaptureStorageService,
-    (mocks.pushNotifications ??
-      {
-        sendToUser: jest.fn().mockResolvedValue(undefined),
-        registerDevice: jest.fn().mockResolvedValue(undefined),
-        unregisterDevice: jest.fn().mockResolvedValue(undefined),
-      }) as never,
+    (mocks.pushNotifications ?? {
+      sendToUser: jest.fn().mockResolvedValue(undefined),
+      registerDevice: jest.fn().mockResolvedValue(undefined),
+      unregisterDevice: jest.fn().mockResolvedValue(undefined),
+    }) as never,
   );
 }
 
@@ -509,14 +511,14 @@ describe("SmartbinService.adminDailyWeights", () => {
   it("mengisi hari tanpa setoran dengan 0 dan memakai batas awal hari WIB", async () => {
     jest.useFakeTimers().setSystemTime(new Date("2026-11-01T20:00:00.000Z"));
     const qb = queryBuilder({
-      many: [{ bucket: "2026-11-01", weightG: "1500" }],
+      many: [{ bucket: "2026-11-01", weightG: "1500", depositCount: "1" }],
     });
     const service = build({ deposits: { createQueryBuilder: () => qb } });
 
     await expect(service.adminDailyWeights(3)).resolves.toEqual([
-      { date: "2026-10-31", weightKg: 0 },
-      { date: "2026-11-01", weightKg: 1.5 },
-      { date: "2026-11-02", weightKg: 0 },
+      { date: "2026-10-31", depositCount: 0, weightKg: 0 },
+      { date: "2026-11-01", depositCount: 1, weightKg: 1.5 },
+      { date: "2026-11-02", depositCount: 0, weightKg: 0 },
     ]);
     expect(qb.where).toHaveBeenCalledWith("deposit.deviceTime >= :since", {
       since: new Date("2026-10-30T17:00:00.000Z"),

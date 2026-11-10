@@ -50,13 +50,36 @@ export function mergeMachineTelemetry(
   );
 
   return machines.map((machine) => {
-    const snapshot =
+    const configuredDevices = Array.isArray(machine.devices)
+      ? (machine.devices as Array<Record<string, unknown>>)
+      : typeof machine.deviceId === "string"
+        ? [{ deviceId: machine.deviceId, role: "controller" }]
+        : [];
+    const devices = configuredDevices.map((device) => {
+      const deviceId =
+        typeof device.deviceId === "string" ? device.deviceId : "";
+      const snapshot = snapshotsByDevice.get(deviceId);
+      const payload = objectValue(snapshot?.payload);
+      const state =
+        typeof payload.state === "string" ? payload.state : "OFFLINE";
+      return {
+        deviceId,
+        role: device.role,
+        state,
+        online: Boolean(snapshot) && state !== "OFFLINE",
+        lastSeen: timestamp(snapshot?.receivedAt),
+      };
+    });
+    const controllerId =
       typeof machine.deviceId === "string"
-        ? snapshotsByDevice.get(machine.deviceId)
-        : undefined;
+        ? machine.deviceId
+        : (devices.find((device) => device.role === "controller")?.deviceId ??
+          "");
+    const snapshot = snapshotsByDevice.get(controllerId);
     if (!snapshot) {
       return {
         ...machine,
+        devices,
         status: "OFFLINE",
         lastSeen: null,
         organicFill: 0,
@@ -75,6 +98,7 @@ export function mergeMachineTelemetry(
 
     return {
       ...machine,
+      devices,
       status:
         typeof state === "string" && MACHINE_STATUSES.has(state)
           ? state

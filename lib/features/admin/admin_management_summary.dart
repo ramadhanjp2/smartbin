@@ -9,6 +9,10 @@ class _Summary extends ConsumerWidget {
     final machine = machines.isEmpty ? null : machines.first;
     final organic = machine?.organicFill ?? 0;
     final inorganic = machine?.inorganicFill ?? 0;
+    final residu = machine?.residuFill ?? 0;
+    final daily = ref.watch(adminDailyWeightsProvider).value ?? const <DailyWeight>[];
+    final totalDeposits = daily.fold<int>(0, (sum, day) => sum + day.depositCount);
+    final totalWeightKg = daily.fold<double>(0, (sum, day) => sum + day.weightKg);
     return Column(
       children: [
         Row(
@@ -42,6 +46,9 @@ class _Summary extends ConsumerWidget {
                   Expanded(
                     child: _Gauge(label: 'Anorganik', value: inorganic, color: Colors.orange),
                   ),
+                  Expanded(
+                    child: _Gauge(label: 'Residu', value: residu, color: Colors.red),
+                  ),
                 ],
               ),
             ],
@@ -51,12 +58,19 @@ class _Summary extends ConsumerWidget {
         SectionCard(
           child: Column(
             children: [
-              SectionHeader(title: 'Berat Sampah per Hari', icon: Icons.show_chart),
-              const SizedBox(height: 12),
-              _MiniChart(
-                values: [for (final day in ref.watch(adminDailyWeightsProvider).value ?? const <DailyWeight>[]) day.weightKg],
-                color: p.brand,
+              SectionHeader(
+                title: 'Jumlah Setoran per Hari',
+                icon: Icons.show_chart,
+                trailing: Column(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    Text('$totalDeposits setoran', style: context.text.titleSmall),
+                    Text('${totalWeightKg.toStringAsFixed(1)} kg', style: context.text.labelSmall?.copyWith(color: p.textMuted)),
+                  ],
+                ),
               ),
+              const SizedBox(height: 12),
+              _MiniChart(values: [for (final day in daily) day.depositCount], color: p.brand),
             ],
           ),
         ),
@@ -106,19 +120,14 @@ class _Gauge extends StatelessWidget {
     return Column(
       children: [
         SizedBox(
-          height: 118,
+          height: 88,
           child: Stack(
             alignment: Alignment.center,
             children: [
               SizedBox(
-                width: 118,
-                height: 118,
-                child: CircularProgressIndicator(
-                  value: safeValue / 100,
-                  strokeWidth: 12,
-                  backgroundColor: color.withValues(alpha: .12),
-                  color: color,
-                ),
+                width: 76,
+                height: 76,
+                child: CircularProgressIndicator(value: safeValue / 100, strokeWidth: 8, backgroundColor: color.withValues(alpha: .12), color: color),
               ),
               Text('$safeValue%', style: context.text.headlineMedium?.copyWith(fontWeight: FontWeight.w800)),
             ],
@@ -147,11 +156,11 @@ class _Gauge extends StatelessWidget {
 
 class _MiniChart extends StatelessWidget {
   const _MiniChart({required this.values, required this.color});
-  final List<double> values;
+  final List<int> values;
   final Color color;
   @override
   Widget build(BuildContext context) {
-    final maxValue = values.fold<double>(0, (max, value) => value > max ? value : max);
+    final maxValue = values.fold<int>(0, (max, value) => value > max ? value : max);
     final now = Fmt.dateOnlyWib(DateTime.now());
     return SizedBox(
       height: 150,
@@ -165,15 +174,10 @@ class _MiniChart extends StatelessWidget {
                 child: Column(
                   mainAxisAlignment: MainAxisAlignment.end,
                   children: [
-                    Text(
-                      '${values[index].toStringAsFixed(values[index] % 1 == 0 ? 0 : 1)} kg',
-                      style: context.text.labelSmall,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
+                    Text('${values[index]}', style: context.text.labelSmall, maxLines: 1, overflow: TextOverflow.ellipsis),
                     const SizedBox(height: 4),
                     Container(
-                      height: maxValue == 0 ? 4 : 100 * (values[index] / maxValue),
+                      height: maxValue == 0 ? 4.0 : 100 * (values[index] / maxValue),
                       decoration: BoxDecoration(
                         color: color.withValues(alpha: values[index] == 0 ? .18 : .85),
                         borderRadius: BorderRadius.circular(8),

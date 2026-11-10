@@ -5,6 +5,10 @@ describe("mergeMachineTelemetry", () => {
     id: "machine-1",
     code: "bin-01",
     deviceId: "esp1",
+    devices: [
+      { deviceId: "esp1", role: "controller" },
+      { deviceId: "esp2", role: "card_reader" },
+    ],
     name: "SmartBIN Unit #01",
     location: "Lobby",
   };
@@ -87,6 +91,44 @@ describe("mergeMachineTelemetry", () => {
       organicFill: 100,
       inorganicFill: 0,
       organicCmLeft: 0,
+    });
+  });
+
+  it("keeps controller telemetry separate from the card-reader heartbeat", () => {
+    const result = mergeMachineTelemetry(
+      [machine],
+      [
+        {
+          deviceId: "esp1",
+          kind: "status",
+          receivedAt: new Date("2026-11-10T10:00:00.000Z"),
+          payload: {
+            state: "SIBUK",
+            compartments: {
+              organik_fill_pct: 25,
+              anorganik_fill_pct: 50,
+              residu_fill_pct: 75,
+            },
+          },
+        },
+        {
+          deviceId: "esp2",
+          kind: "status",
+          receivedAt: new Date("2026-11-10T10:00:05.000Z"),
+          payload: { state: "IDLE", pn532_online: true },
+        },
+      ],
+    );
+
+    expect(result[0]).toMatchObject({
+      status: "SIBUK",
+      organicFill: 25,
+      inorganicFill: 50,
+      residuFill: 75,
+      devices: [
+        { deviceId: "esp1", role: "controller", state: "SIBUK", online: true },
+        { deviceId: "esp2", role: "card_reader", state: "IDLE", online: true },
+      ],
     });
   });
 });

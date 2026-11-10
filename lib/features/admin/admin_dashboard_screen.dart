@@ -20,6 +20,8 @@ class AdminDashboardScreen extends ConsumerStatefulWidget {
 }
 
 class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen> {
+  String? _selectedMachineId;
+
   Future<void> _logout() async {
     final ok = await showDialog<bool>(
       context: context,
@@ -74,7 +76,15 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen> {
           padding: const EdgeInsets.fromLTRB(20, 16, 20, 32),
           children: [
             switch (machines) {
-              AsyncValue(:final value?) => _FleetOverview(machines: value),
+              AsyncValue(:final value?) => Column(
+                children: [
+                  _FleetOverview(machines: value),
+                  if (value.isNotEmpty) ...[
+                    const SizedBox(height: 12),
+                    _MachineInsights(machines: value, selectedId: _selectedMachineId, onSelected: (id) => setState(() => _selectedMachineId = id)),
+                  ],
+                ],
+              ),
               AsyncValue(:final error?) => ErrorView(error: error, onRetry: () => ref.invalidate(machinesProvider)),
               _ => const SkeletonCard(height: 150),
             },
@@ -82,7 +92,7 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen> {
             if (machinesNeedingReset.isNotEmpty) ...[
               for (final machine in machinesNeedingReset) ...[_Controls(machine: machine), const SizedBox(height: 12)],
             ],
-            _WeeklyWeightCard(state: dailyWeights, onRetry: () => ref.invalidate(adminDailyWeightsProvider)),
+            _WeeklyDepositCard(state: dailyWeights, onRetry: () => ref.invalidate(adminDailyWeightsProvider)),
             const SizedBox(height: 12),
             const _RatesConfig(),
           ],

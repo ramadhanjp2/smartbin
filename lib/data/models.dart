@@ -203,6 +203,28 @@ class MachineModule {
   final bool ok;
 }
 
+class MachineDevice {
+  const MachineDevice({
+    required this.deviceId,
+    required this.role,
+    required this.state,
+    required this.online,
+    required this.lastSeen,
+  });
+
+  final String deviceId;
+  final String role;
+  final String state;
+  final bool online;
+  final DateTime? lastSeen;
+
+  String get label => switch (role) {
+    'controller' => 'ESP1 · Kontrol',
+    'card_reader' => 'ESP2 · Pembaca KTP',
+    _ => deviceId,
+  };
+}
+
 class Machine {
   const Machine({
     required this.id,
@@ -220,6 +242,7 @@ class Machine {
     this.residuCmLeft = 0,
     required this.temperatureC,
     required this.modules,
+    this.devices = const [],
   }) : deviceId = deviceId ?? id;
 
   final String id;
@@ -239,6 +262,7 @@ class Machine {
   final int residuCmLeft;
   final int temperatureC;
   final List<MachineModule> modules;
+  final List<MachineDevice> devices;
 }
 
 class TelemetryLog {
@@ -335,9 +359,10 @@ class AdminHistoryPage {
 }
 
 class DailyWeight {
-  const DailyWeight({required this.date, required this.weightKg});
+  const DailyWeight({required this.date, required this.weightKg, this.depositCount = 0});
 
   /// Tanggal kalender WIB (jam 00:00 UTC pada tanggal yang sama).
   final DateTime date;
   final double weightKg;
+  final int depositCount;
 }

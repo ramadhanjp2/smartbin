@@ -22,3 +22,11 @@ VALUES (
   UTC_TIMESTAMP(3)
 )
 ON DUPLICATE KEY UPDATE code = VALUES(code);
+
+INSERT INTO machine_devices (device_id, machine_id, role)
+SELECT 'esp1', id, 'CONTROLLER' FROM machines WHERE code = 'bin-01'
+ON DUPLICATE KEY UPDATE machine_id = VALUES(machine_id), role = VALUES(role);
+
+INSERT INTO machine_devices (device_id, machine_id, role)
+SELECT 'esp2', id, 'CARD_READER' FROM machines WHERE code = 'bin-01'
+ON DUPLICATE KEY UPDATE machine_id = VALUES(machine_id), role = VALUES(role);

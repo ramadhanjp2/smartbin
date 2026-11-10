@@ -2,23 +2,20 @@
 
 ## 1. Tujuan
 
-Dokumentasi ini menjelaskan instalasi, konfigurasi, autentikasi, dan integrasi MQTT untuk perangkat gateway SmartBIN dan backend. `esp1` dan `esp2` adalah contoh ID gateway; petakan setiap ID ke kode mesin MySQL melalui `MQTT_DEVICE_MACHINE_MAP`.
+Dokumentasi ini menjelaskan instalasi, konfigurasi, autentikasi, dan integrasi MQTT untuk dua ESP SmartBIN dan backend. ESP1 adalah controller mekanik; ESP2 adalah card reader. Keduanya mewakili satu mesin fisik dan dipetakan beserta role-nya melalui tabel MySQL `machine_devices`.
 
 MQTT Broker menggunakan Eclipse Mosquitto dalam Docker. Koneksi perangkat eksternal menggunakan WebSocket Secure (WSS) melalui Cloudflare Tunnel.
 
 ## 2. Arsitektur
 
 ```text
-ESP1 gateway (akun esp1) ┐
-                        │ WSS / TLS 443
-ESP2 gateway (akun esp2) ├── Cloudflare Tunnel → Mosquitto
-                        ▼
-              MQTT Broker
-             127.0.0.1:9001
-                        ▲
-                        │ WSS / TLS 443
-              Backend SmartBIN
-            (akun smartbin_backend)
+ESP1 controller (akun esp1) ──┐
+                              │ WSS/TLS 443 → Cloudflare Tunnel → Mosquitto
+ESP2 card reader (akun esp2) ─┘
+                                  ▲
+                                  │ WSS/TLS 443
+                           Backend SmartBIN
+                         (akun smartbin_backend)
 ```
 
 ## 3. Informasi server dan credential
@@ -278,18 +275,16 @@ Pastikan library MQTT pada firmware ESP mendukung WebSocket Secure. Jika hanya m
 
 ## 7. Standar topik MQTT
 
-| Fungsi          | ESP1                              | ESP2                              |
-| --------------- | --------------------------------- | --------------------------------- |
-| Fungsi                    | ESP1 gateway                         | ESP2 gateway                         |
-| ------------------------- | ------------------------------------ | ------------------------------------ |
-| Status/heartbeat          | `smartbin/esp1/telemetry/status`     | `smartbin/esp2/telemetry/status`     |
-| Sensor                    | `smartbin/esp1/telemetry/sensor`     | `smartbin/esp2/telemetry/sensor`     |
-| Validasi kartu            | `smartbin/esp1/telemetry/auth`       | `smartbin/esp2/telemetry/auth`       |
-| Setoran                   | `smartbin/esp1/telemetry/deposit`    | `smartbin/esp2/telemetry/deposit`    |
-| Balasan validasi kartu    | `smartbin/esp1/command/auth`         | `smartbin/esp2/command/auth`         |
-| Balasan setoran/poin      | `smartbin/esp1/command/deposit`      | `smartbin/esp2/command/deposit`      |
-| Command kontrol           | `smartbin/esp1/command/control`      | `smartbin/esp2/command/control`      |
-| Command test              | `smartbin/esp1/command/test`         | `smartbin/esp2/command/test`         |
+| Fungsi | ESP1 controller | ESP2 card reader |
+| --- | --- | --- |
+| Status/heartbeat | `smartbin/esp1/telemetry/status` | `smartbin/esp2/telemetry/status` |
+| Sensor kompartemen/mekanik | `smartbin/esp1/telemetry/sensor` | — |
+| Validasi kartu | — | `smartbin/esp2/telemetry/auth` |
+| Setoran | `smartbin/esp1/telemetry/deposit` | — |
+| Balasan validasi kartu | — | `smartbin/esp2/command/auth` |
+| Balasan setoran/poin | `smartbin/esp1/command/deposit` | — |
+| Command kontrol mesin | `smartbin/esp1/command/control` | — |
+| Command test | Sesuai device yang diuji | Sesuai device yang diuji |
 
 Backend menggunakan:
 
@@ -300,7 +295,7 @@ Backend menggunakan:
 
 ### 8.1. Telemetry status
 
-Publish gateway ke `smartbin/esp1/telemetry/status` setiap 10 detik dan saat status berubah:
+ESP1 mengirim snapshot status mesin ke `smartbin/esp1/telemetry/status` setiap 10 detik dan saat status berubah:
 
 ```json
 {
@@ -323,15 +318,15 @@ Publish gateway ke `smartbin/esp1/telemetry/status` setiap 10 detik dan saat sta
 }
 ```
 
-Nilai `state`: `IDLE`, `SIBUK`, `OFFLINE`, atau `GANGGUAN`; gunakan `PENUH` bila perangkat menerapkan status ringkas itu. Backend menyimpan event ke MongoDB `machine_events` dan menjadikan `machine_latest` sumber status, kapasitas, jarak sensor, serta heartbeat terkini. Metadata master mesin (nama, lokasi, dan kode) tetap di MySQL; endpoint daftar mesin menggabungkan kedua sumber. `device_id` harus sama dengan ID pada topik dan terpetakan ke kode mesin yang terdaftar di MySQL.
+Nilai `state`: `IDLE`, `SIBUK`, `OFFLINE`, atau `GANGGUAN`; gunakan `PENUH` bila perangkat menerapkan status ringkas itu. ESP2 boleh mengirim heartbeat untuk status card reader, tetapi tidak mengirim kapasitas atau status mekanik. Backend menyimpan event dan snapshot di koleksi MongoDB khusus per device, misalnya `machine_events_esp1`/`machine_latest_esp1` dan `machine_events_esp2`/`machine_latest_esp2`; status mesin dan gauge diambil hanya dari ESP1. Metadata master mesin dan pemetaan ESP1/ESP2 tetap di MySQL. `device_id` harus sama dengan ID pada topik, serta terdaftar di `machine_devices` dengan role yang sesuai.
 
-`telemetry/status` adalah snapshot kanonis untuk memperbarui kondisi terkini di MongoDB. Topic `telemetry/sensor` pada tabel di atas tetap tersedia untuk diagnostik sensor mentah/kompatibilitas; backend menyimpannya sebagai event MongoDB, tetapi tidak menggunakannya sebagai pengganti snapshot status. Hanya pesan `status` yang memperbarui `machine_latest`; event `auth`, `deposit`, dan `sensor` tetap tercatat di `machine_events` tanpa menimpa snapshot status.
+`telemetry/status` adalah snapshot kanonis untuk memperbarui kondisi terkini per device di MongoDB. Topic `telemetry/sensor` hanya untuk diagnostik sensor mentah/kompatibilitas; backend menyimpannya sebagai event MongoDB, tetapi tidak menggunakannya sebagai pengganti snapshot status. Hanya pesan `status` yang memperbarui koleksi snapshot device tersebut; event `auth`, `deposit`, dan `sensor` tetap tercatat di koleksi event device tanpa menimpa snapshot status. Backend menolak `auth` dari role selain `CARD_READER`, dan menolak `deposit`/`sensor` dari role selain `CONTROLLER`. Pada startup pertama setelah pemisahan koleksi, backend menyalin data lama `machine_events` dan `machine_latest` ke koleksi device secara idempoten; koleksi sumber lama dibiarkan utuh.
 
 ### 8.2. Validasi kartu dan setoran
 
 Gateway menghitung `uid_hash` sebagai HMAC-SHA256 atas UID kartu yang sudah di-trim dan di-uppercase, dengan `CARD_HMAC_SECRET` yang sama dengan backend. UID mentah tidak boleh dikirim lewat MQTT. Provisioning secret perangkat harus dilakukan secara privat.
 
-Permintaan validasi kartu ke `smartbin/esp1/telemetry/auth`:
+ESP2 mengirim permintaan validasi kartu ke `smartbin/esp2/telemetry/auth`:
 
 ```json
 {
@@ -341,9 +336,9 @@ Permintaan validasi kartu ke `smartbin/esp1/telemetry/auth`:
 }
 ```
 
-Backend membalas melalui `smartbin/esp1/command/auth` dengan `request_id` yang sama serta `found`, `name`, dan `balance`.
+Backend membalas melalui `smartbin/esp2/command/auth` dengan `request_id` yang sama serta `found`, `name`, dan `balance`.
 
-Setoran dipublikasikan ke `smartbin/esp1/telemetry/deposit`:
+ESP1 memublikasikan setoran ke `smartbin/esp1/telemetry/deposit`:
 
 ```json
 {

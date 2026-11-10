@@ -6,6 +6,7 @@ import {
 } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { MongoClient, Collection, Document } from "mongodb";
+import { MachineDeviceRole } from "./entities/machine-device.entity";
 import mqtt, { MqttClient } from "mqtt";
 import { Observable, Subject } from "rxjs";
 import { SmartbinService } from "./smartbin.service";
@@ -65,24 +66,31 @@ export class MachineTelemetryService implements OnModuleInit, OnModuleDestroy {
 
   private async createIndexes(): Promise<void> {
     const db = this.database();
+    const deviceIds = await this.smartbin.mqttDeviceIds();
     await Promise.all([
-      db.collection("machine_events").createIndex(
-        { receivedAt: -1 },
-        {
-          expireAfterSeconds: Number(
-            this.config.get("MONGO_TELEMETRY_TTL_SECONDS", 7776000),
-          ),
-        },
-      ),
-      db
-        .collection("machine_events")
-        .createIndex({ deviceId: 1, receivedAt: -1 }),
-      db.collection("machine_events").createIndex({ kind: 1, receivedAt: -1 }),
-      db.collection("machine_events").createIndex({ topic: 1, receivedAt: -1 }),
-      db
-        .collection("machine_latest")
-        .createIndex({ deviceId: 1 }, { unique: true }),
-      db.collection("machine_latest").createIndex({ updatedAt: -1 }),
+      ...deviceIds.flatMap((deviceId) => [
+        this.eventsCollection(db, deviceId).createIndex(
+          { receivedAt: -1 },
+          {
+            expireAfterSeconds: Number(
+              this.config.get("MONGO_TELEMETRY_TTL_SECONDS", 7776000),
+            ),
+          },
+        ),
+        this.eventsCollection(db, deviceId).createIndex({
+          kind: 1,
+          receivedAt: -1,
+        }),
+        this.eventsCollection(db, deviceId).createIndex({
+          topic: 1,
+          receivedAt: -1,
+        }),
+        this.latestCollection(db, deviceId).createIndex(
+          { deviceId: 1 },
+          { unique: true },
+        ),
+        this.latestCollection(db, deviceId).createIndex({ updatedAt: -1 }),
+      ]),
       db
         .collection("machine_commands")
         .createIndex({ deviceId: 1, createdAt: -1 }),
@@ -90,6 +98,91 @@ export class MachineTelemetryService implements OnModuleInit, OnModuleDestroy {
         .collection("machine_commands")
         .createIndex({ commandId: 1 }, { unique: true }),
     ]);
+    await this.migrateLegacyTelemetry(deviceIds);
+  }
+
+  private async migrateLegacyTelemetry(deviceIds: string[]): Promise<void> {
+    const db = this.database();
+    const migrationId = "split_machine_telemetry_by_device_v1";
+    const migrations = db.collection<{
+      _id: string;
+      completedAt: Date;
+    }>("machine_telemetry_migrations");
+    if (await migrations.findOne({ _id: migrationId })) return;
+
+    for (const deviceId of deviceIds) {
+      const eventCursor = db
+        .collection("machine_events")
+        .find({ deviceId })
+        .batchSize(500);
+      let eventBatch: Document[] = [];
+      for await (const event of eventCursor) {
+        eventBatch.push(event);
+        if (eventBatch.length === 500) {
+          await this.copyLegacyEvents(deviceId, eventBatch);
+          eventBatch = [];
+        }
+      }
+      if (eventBatch.length > 0)
+        await this.copyLegacyEvents(deviceId, eventBatch);
+
+      const latest = await db
+        .collection("machine_latest")
+        .findOne({ deviceId });
+      if (latest) {
+        const { _id, ...latestSnapshot } = latest;
+        const target = this.latestCollection(db, deviceId);
+        if (!(await target.findOne({ deviceId })))
+          await target.updateOne(
+            { deviceId },
+            { $set: latestSnapshot },
+            { upsert: true },
+          );
+      }
+    }
+
+    await migrations.updateOne(
+      { _id: migrationId },
+      { $setOnInsert: { completedAt: new Date() } },
+      { upsert: true },
+    );
+  }
+
+  private async copyLegacyEvents(
+    deviceId: string,
+    events: Document[],
+  ): Promise<void> {
+    const target = this.eventsCollection(this.database(), deviceId);
+    await target.bulkWrite(
+      events.map((event) => ({
+        replaceOne: {
+          filter: { _id: event._id },
+          replacement: event,
+          upsert: true,
+        },
+      })),
+      { ordered: true },
+    );
+  }
+
+  private eventsCollection(
+    db: ReturnType<MongoClient["db"]>,
+    deviceId: string,
+  ): Collection<Document> {
+    return db.collection(`machine_events_${this.collectionSuffix(deviceId)}`);
+  }
+
+  private latestCollection(
+    db: ReturnType<MongoClient["db"]>,
+    deviceId: string,
+  ): Collection<Document> {
+    return db.collection(`machine_latest_${this.collectionSuffix(deviceId)}`);
+  }
+
+  private collectionSuffix(deviceId: string): string {
+    if (!/^[a-zA-Z0-9_-]{1,80}$/.test(deviceId))
+      throw new Error("Invalid MQTT device ID.");
+    return deviceId;
   }
 
   private async connectMqtt(): Promise<void> {
@@ -187,6 +280,20 @@ export class MachineTelemetryService implements OnModuleInit, OnModuleDestroy {
       );
       return;
     }
+    if (!["auth", "deposit", "sensor", "status"].includes(kind)) {
+      this.logger.warn(
+        JSON.stringify({ event: "mqtt.unsupported_kind", deviceId, kind }),
+        "MQTT",
+      );
+      return;
+    }
+    const expectedRole: MachineDeviceRole | undefined =
+      kind === "auth"
+        ? "CARD_READER"
+        : kind === "deposit" || kind === "sensor"
+          ? "CONTROLLER"
+          : undefined;
+    await this.smartbin.validateMqttDevice(deviceId, expectedRole);
     if (kind === "auth") {
       const requestId = body.request_id;
       const uidHash = body.uid_hash;
@@ -213,8 +320,6 @@ export class MachineTelemetryService implements OnModuleInit, OnModuleDestroy {
         duplicate: result.duplicate,
         timestamp: new Date().toISOString(),
       });
-    } else if (kind === "status") {
-      await this.smartbin.validateMqttDevice(deviceId);
     }
 
     const deviceTime = this.parseDate(body.timestamp);
@@ -233,9 +338,11 @@ export class MachineTelemetryService implements OnModuleInit, OnModuleDestroy {
 
     const db = this.database();
     try {
-      const event = await db.collection("machine_events").insertOne(document);
+      const event = await this.eventsCollection(db, deviceId).insertOne(
+        document,
+      );
       if (kind === "status") {
-        await db.collection("machine_latest").updateOne(
+        await this.latestCollection(db, deviceId).updateOne(
           { deviceId },
           {
             $set: latestDocument,
@@ -280,26 +387,42 @@ export class MachineTelemetryService implements OnModuleInit, OnModuleDestroy {
     const db = this.database();
     if (deviceId) {
       const rows = await db
-        .collection("machine_events")
+        .collection(`machine_events_${this.collectionSuffix(deviceId)}`)
         .find({ deviceId })
         .sort({ receivedAt: -1 })
         .limit(limit)
         .toArray();
       return rows;
     }
-    return db
-      .collection("machine_latest")
-      .find({ kind: "status" })
-      .sort({ updatedAt: -1 })
-      .limit(limit)
-      .toArray();
+    const deviceIds = await this.smartbin.mqttDeviceIds();
+    const latestByDevice = await Promise.all(
+      deviceIds.map((id) =>
+        this.latestCollection(db, id)
+          .find({ kind: "status" })
+          .sort({ updatedAt: -1 })
+          .limit(limit)
+          .toArray(),
+      ),
+    );
+    return latestByDevice
+      .flat()
+      .sort(
+        (left, right) =>
+          new Date(right.updatedAt as Date).getTime() -
+          new Date(left.updatedAt as Date).getTime(),
+      )
+      .slice(0, limit);
   }
 
   async latestStatuses(): Promise<Document[]> {
-    return this.database()
-      .collection("machine_latest")
-      .find({ kind: "status" })
-      .toArray();
+    const db = this.database();
+    const deviceIds = await this.smartbin.mqttDeviceIds();
+    const latestByDevice = await Promise.all(
+      deviceIds.map((deviceId) =>
+        this.latestCollection(db, deviceId).find({ kind: "status" }).toArray(),
+      ),
+    );
+    return latestByDevice.flat();
   }
 
   async recordStatus(
@@ -309,9 +432,10 @@ export class MachineTelemetryService implements OnModuleInit, OnModuleDestroy {
     await this.smartbin.validateMqttDevice(deviceId);
     const topic = `smartbin/${deviceId}/telemetry/status`;
     const receivedAt = new Date();
-    const previous = await this.database()
-      .collection("machine_latest")
-      .findOne({ deviceId, kind: "status" });
+    const previous = await this.latestCollection(
+      this.database(),
+      deviceId,
+    ).findOne({ deviceId, kind: "status" });
     const previousPayload =
       previous?.payload && typeof previous.payload === "object"
         ? (previous.payload as Document)
@@ -346,8 +470,8 @@ export class MachineTelemetryService implements OnModuleInit, OnModuleDestroy {
       updatedAt: receivedAt,
     };
     const db = this.database();
-    const event = await db.collection("machine_events").insertOne(document);
-    await db.collection("machine_latest").updateOne(
+    const event = await this.eventsCollection(db, deviceId).insertOne(document);
+    await this.latestCollection(db, deviceId).updateOne(
       { deviceId },
       {
         $set: latestDocument,

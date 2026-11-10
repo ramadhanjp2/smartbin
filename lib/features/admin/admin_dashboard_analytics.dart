@@ -115,8 +115,140 @@ class _FleetMetric extends StatelessWidget {
   );
 }
 
-class _WeeklyWeightCard extends StatelessWidget {
-  const _WeeklyWeightCard({required this.state, required this.onRetry});
+class _MachineInsights extends StatelessWidget {
+  const _MachineInsights({required this.machines, required this.selectedId, required this.onSelected});
+  final List<Machine> machines;
+  final String? selectedId;
+  final ValueChanged<String> onSelected;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    final machine = machines.firstWhere((item) => item.id == selectedId, orElse: () => machines.first);
+    return SectionCard(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          SectionHeader(title: 'Kapasitas Kompartemen', icon: Icons.donut_large_outlined),
+          const SizedBox(height: 8),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                for (final item in machines)
+                  Padding(
+                    padding: const EdgeInsets.only(right: 8),
+                    child: ChoiceChip(
+                      label: Text(item.name.replaceFirst('SmartBIN ', '')),
+                      selected: item.id == machine.id,
+                      showCheckmark: false,
+                      onSelected: (_) => onSelected(item.id),
+                      selectedColor: p.accentSoft,
+                      backgroundColor: p.card,
+                      side: BorderSide(color: p.border),
+                      shape: const StadiumBorder(),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 18),
+          Row(
+            children: [
+              _CompartmentGauge(label: 'Organik', value: machine.organicFill),
+              _CompartmentGauge(label: 'Anorganik', value: machine.inorganicFill),
+              _CompartmentGauge(label: 'Residu', value: machine.residuFill),
+            ],
+          ),
+          if (machine.devices.isNotEmpty) ...[
+            const SizedBox(height: 16),
+            Divider(color: p.border.withValues(alpha: .7), height: 1),
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final device in machine.devices)
+                  StatusPill(
+                    label: '${device.label} · ${device.online ? device.state : 'Offline'}',
+                    tone: device.online ? PillTone.success : PillTone.error,
+                    icon: device.online ? Icons.check_circle_outline : Icons.cloud_off_outlined,
+                  ),
+              ],
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _CompartmentGauge extends StatelessWidget {
+  const _CompartmentGauge({required this.label, required this.value});
+  final String label;
+  final int value;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    final safeValue = value.clamp(0, 100);
+    final color = safeValue >= 90
+        ? p.error
+        : safeValue >= 75
+        ? p.warning
+        : p.success;
+    final status = safeValue >= 90
+        ? 'Penuh'
+        : safeValue >= 75
+        ? 'Waspada'
+        : 'Aman';
+    return Expanded(
+      child: Semantics(
+        label: '$label, $safeValue persen, $status',
+        child: Column(
+          children: [
+            SizedBox(
+              width: 76,
+              height: 76,
+              child: Stack(
+                alignment: Alignment.center,
+                children: [
+                  SizedBox(
+                    width: 68,
+                    height: 68,
+                    child: CircularProgressIndicator(
+                      value: safeValue / 100,
+                      strokeWidth: 7,
+                      strokeCap: StrokeCap.round,
+                      backgroundColor: color.withValues(alpha: .14),
+                      color: color,
+                    ),
+                  ),
+                  Text(
+                    '$safeValue%',
+                    style: context.text.titleSmall?.copyWith(color: p.textPrimary, fontWeight: FontWeight.w800),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: context.text.labelMedium?.copyWith(color: p.textSecondary),
+            ),
+            Text(status, style: context.text.labelSmall?.copyWith(color: color)),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _WeeklyDepositCard extends StatelessWidget {
+  const _WeeklyDepositCard({required this.state, required this.onRetry});
   final AsyncValue<List<DailyWeight>> state;
   final VoidCallback onRetry;
 
@@ -124,7 +256,8 @@ class _WeeklyWeightCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = context.palette;
     final weights = state.value;
-    final total = weights?.fold<double>(0, (sum, day) => sum + day.weightKg);
+    final total = weights?.fold<int>(0, (sum, day) => sum + day.depositCount);
+    final totalWeight = weights?.fold<double>(0, (sum, day) => sum + day.weightKg);
     return SectionCard(
       padding: const EdgeInsets.all(16),
       child: Column(
@@ -138,14 +271,15 @@ class _WeeklyWeightCard extends StatelessWidget {
                 : Column(
                     crossAxisAlignment: CrossAxisAlignment.end,
                     children: [
-                      Text('${total.toStringAsFixed(1)} kg', style: context.text.titleSmall?.copyWith(color: p.textPrimary)),
+                      Text('$total setoran', style: context.text.titleSmall?.copyWith(color: p.textPrimary)),
+                      Text('${totalWeight?.toStringAsFixed(1) ?? '0.0'} kg', style: context.text.labelSmall?.copyWith(color: p.textMuted)),
                       Text('7 hari terakhir', style: context.text.labelSmall?.copyWith(color: p.textMuted)),
                     ],
                   ),
           ),
           const SizedBox(height: 12),
           switch (state) {
-            AsyncValue(:final value?) when value.isNotEmpty => _WeeklyWeightChart(weights: value),
+            AsyncValue(:final value?) when value.isNotEmpty => _WeeklyDepositChart(days: value),
             AsyncValue(:final error?) => ErrorView(error: error, onRetry: onRetry),
             AsyncValue(hasValue: true) => Text(
               'Belum ada data setoran untuk ditampilkan.',
@@ -160,15 +294,15 @@ class _WeeklyWeightCard extends StatelessWidget {
   }
 }
 
-class _WeeklyWeightChart extends StatefulWidget {
-  const _WeeklyWeightChart({required this.weights});
-  final List<DailyWeight> weights;
+class _WeeklyDepositChart extends StatefulWidget {
+  const _WeeklyDepositChart({required this.days});
+  final List<DailyWeight> days;
 
   @override
-  State<_WeeklyWeightChart> createState() => _WeeklyWeightChartState();
+  State<_WeeklyDepositChart> createState() => _WeeklyDepositChartState();
 }
 
-class _WeeklyWeightChartState extends State<_WeeklyWeightChart> {
+class _WeeklyDepositChartState extends State<_WeeklyDepositChart> {
   int? _selectedIndex;
 
   void _selectAt(double dx, double width, int count) {
@@ -187,17 +321,17 @@ class _WeeklyWeightChartState extends State<_WeeklyWeightChart> {
   @override
   Widget build(BuildContext context) {
     final p = context.palette;
-    final sorted = [...widget.weights]..sort((a, b) => a.date.compareTo(b.date));
+    final sorted = [...widget.days]..sort((a, b) => a.date.compareTo(b.date));
     final visible = sorted.length > 7 ? sorted.sublist(sorted.length - 7) : sorted;
-    final values = [for (final day in visible) day.weightKg];
-    final total = values.fold<double>(0, (sum, value) => sum + value);
+    final values = [for (final day in visible) day.depositCount.toDouble()];
+    final total = values.fold<int>(0, (sum, value) => sum + value.toInt());
     final selectedIndex = (_selectedIndex ?? visible.length - 1).clamp(0, visible.length - 1).toInt();
     final selected = visible[selectedIndex];
     final selectedDate = intl.DateFormat('EEEE, d MMMM', 'id_ID').format(selected.date);
 
     return Semantics(
-      label: 'Grafik berat setoran tujuh hari, total ${total.toStringAsFixed(1)} kilogram',
-      value: '$selectedDate, ${selected.weightKg.toStringAsFixed(1)} kilogram',
+      label: 'Grafik jumlah setoran tujuh hari, total $total setoran',
+      value: '$selectedDate, ${selected.depositCount} setoran',
       liveRegion: true,
       child: Column(
         children: [
@@ -214,7 +348,7 @@ class _WeeklyWeightChartState extends State<_WeeklyWeightChart> {
                     height: 204,
                     width: constraints.maxWidth,
                     child: CustomPaint(
-                      painter: _WeightChartPainter(
+                      painter: _DepositCountChartPainter(
                         values: values,
                         dates: [for (final day in visible) day.date],
                         selectedIndex: selectedIndex,
@@ -250,7 +384,7 @@ class _WeeklyWeightChartState extends State<_WeeklyWeightChart> {
                     ),
                   ),
                   Text(
-                    '${selected.weightKg.toStringAsFixed(1)} kg',
+                    '${selected.depositCount} setoran · ${selected.weightKg.toStringAsFixed(1)} kg',
                     style: context.text.titleSmall?.copyWith(color: p.textPrimary, fontWeight: FontWeight.w800),
                   ),
                 ],
@@ -263,8 +397,8 @@ class _WeeklyWeightChartState extends State<_WeeklyWeightChart> {
   }
 }
 
-class _WeightChartPainter extends CustomPainter {
-  const _WeightChartPainter({
+class _DepositCountChartPainter extends CustomPainter {
+  const _DepositCountChartPainter({
     required this.values,
     required this.dates,
     required this.selectedIndex,
@@ -302,15 +436,7 @@ class _WeightChartPainter extends CustomPainter {
       final y = top + height * index / 3;
       canvas.drawLine(Offset(left, y), Offset(right, y), gridPaint);
       final tick = scale * (3 - index) / 3;
-      _drawText(
-        canvas,
-        tick.toStringAsFixed(scale < 10 ? 1 : 0),
-        Offset(0, y - 6),
-        color: labelColor,
-        fontSize: 10,
-        maxWidth: leftInset - 6,
-        align: TextAlign.right,
-      );
+      _drawText(canvas, tick.round().toString(), Offset(0, y - 6), color: labelColor, fontSize: 10, maxWidth: leftInset - 6, align: TextAlign.right);
     }
 
     final points = [
@@ -411,7 +537,7 @@ class _WeightChartPainter extends CustomPainter {
       );
 
   @override
-  bool shouldRepaint(covariant _WeightChartPainter oldDelegate) =>
+  bool shouldRepaint(covariant _DepositCountChartPainter oldDelegate) =>
       oldDelegate.values != values ||
       oldDelegate.dates != dates ||
       oldDelegate.selectedIndex != selectedIndex ||

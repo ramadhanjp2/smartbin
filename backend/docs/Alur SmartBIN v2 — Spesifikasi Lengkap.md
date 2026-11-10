@@ -83,11 +83,11 @@ Garis tebal adalah perulangan sesi: setelah satu sampah selesai, mesin kembali k
 
 ### Langkah demi langkah
 
-1. **Boot.** Homing servo (pintu tertutup, platform datar, tong ke sekat Residu), tare load cell, cek PN532 dan laptop AI. Gateway ESP32-B tersambung ke broker melalui WSS/TLS 443 dan memublikasikan heartbeat di `smartbin/{deviceId}/telemetry/status`.
+1. **Boot.** ESP32-A melakukan homing servo (pintu tertutup, platform datar, tong ke sekat Residu), tare load cell, dan cek laptop AI. ESP32-B mengecek PN532. Kedua ESP tersambung ke broker secara independen melalui WSS/TLS 443 dan masing-masing memublikasikan heartbeat ke topic device sendiri.
 2. **Denyut kesehatan tiap 10 detik.** WiFi atau MQTT putus lebih dari 10 detik → status OFFLINE. Tiap sekat diukur HC-SR04; sekat penuh ditandai dan dilaporkan ke admin.
 3. **IDLE.** LED hijau, LCD "Masukkan KTP", pintu tertutup.
 4. **KTP masuk.** Mikroswitch slot memicu PN532 membaca UID. ESP32-B menghitung HMAC lalu mengirim `CARD_IN` ke ESP32-A. Aplikasi Android menautkan kartu dengan membaca UID NFC-A yang diekspos oleh kartu, bukan membaca data pribadi e-KTP; ponsel dan firmware harus memakai urutan byte UID yang sama.
-5. **Validasi akun.** Publikasikan ke `smartbin/{deviceId}/telemetry/auth` dengan `request_id` dan `uid_hash`; backend membalas melalui `smartbin/{deviceId}/command/auth` dengan ID yang sama. Tunggu paling lama `T_AUTH`.
+5. **Validasi akun.** ESP32-B memublikasikan ke `smartbin/esp2/telemetry/auth` dengan `request_id` dan `uid_hash`; backend membalas melalui `smartbin/esp2/command/auth` dengan ID yang sama. ESP32-B meneruskan hasil ke ESP32-A melalui UART. Tunggu paling lama `T_AUTH`.
    - Tidak terdaftar → 3 bip, LCD "KTP tidak terdaftar", kembali IDLE.
    - Tidak ada balasan → 2 bip error, LCD "Server sibuk", kembali IDLE.
    - Valid → 2 bip, simpan `uid_hash` di memori sebagai kunci sesi, LED merah, status SIBUK.
@@ -103,7 +103,7 @@ Garis tebal adalah perulangan sesi: setelah satu sampah selesai, mesin kembali k
 15. **Putar tong** ke sekat tujuan, lalu verifikasi posisinya. Gagal → GANGGUAN.
 16. **Miringkan platform**, tahan `T_TILT`, kembalikan ke datar.
 17. **Verifikasi sampah jatuh.** Berat harus kembali di bawah `W_ZERO`. Belum jatuh → goyangkan platform dua kali; masih gagal → GANGGUAN.
-18. **Kirim setoran.** Publikasikan ke `smartbin/{deviceId}/telemetry/deposit` dengan `transaction_id`, `uid_hash`, `type`, `item_label`, `weight_g`, `confidence`, dan `timestamp`. Backend menghitung poin dan membalas melalui `smartbin/{deviceId}/command/deposit` dengan `transaction_id`, `points`, `balance`, `status`, dan `duplicate`. Retry maksimal tiga kali harus menggunakan ID dan payload yang sama. Jika tidak ada ACK, jangan tampilkan poin sebagai sudah masuk; tandai “Poin tertunda” dan ingat bahwa antrean RAM hilang saat gateway mati.
+18. **Kirim setoran.** ESP32-A memublikasikan ke `smartbin/esp1/telemetry/deposit` dengan `transaction_id`, `uid_hash`, `type`, `item_label`, `weight_g`, `confidence`, dan `timestamp`. Backend menghitung poin dan membalas melalui `smartbin/esp1/command/deposit` dengan `transaction_id`, `points`, `balance`, `status`, dan `duplicate`. Retry maksimal tiga kali harus menggunakan ID dan payload yang sama. Jika tidak ada ACK, jangan tampilkan poin sebagai sudah masuk; tandai “Poin tertunda” dan ingat bahwa antrean RAM hilang saat controller mati.
 19. **Tampilkan hasil.** Buzzer nada poin atau residu, LCD menampilkan jenis, poin, dan total sesi selama `T_TAMPIL`.
 20. **Cek KTP.** Masih di slot → kembali ke langkah 6 tanpa validasi ulang. Sudah dicabut → akhiri sesi.
 21. **Akhiri sesi.** LCD "Ambil KTP anda" dengan bip tiap 3 detik sampai kartu diambil. Hapus `uid_hash` dari memori, LED hijau, status IDLE.
@@ -148,18 +148,18 @@ Empat jalur komunikasi, masing-masing dengan satu tugas. Kunci agar semuanya nya
 
 ### Topik MQTT (WSS/TLS port 443)
 
-ID gateway menggunakan pola pada [`mqtt-smartbin.md`](./mqtt-smartbin.md). Backend menghubungkan setiap `deviceId` ke kode mesin MySQL melalui `MQTT_DEVICE_MACHINE_MAP`; konfigurasi contoh `esp1=bin-01,esp2=bin-02`.
+ID gateway menggunakan pola pada [`mqtt-smartbin.md`](./mqtt-smartbin.md). Backend menghubungkan setiap device ke mesin dan peran di tabel MySQL `machine_devices`: `esp1` adalah `CONTROLLER`, sedangkan `esp2` adalah `CARD_READER`; keduanya mengacu ke satu mesin fisik (misalnya `bin-01`).
 
 | Topik | Arah | Isi |
 | --- | --- | --- |
-| `smartbin/{deviceId}/telemetry/auth` | Gateway → backend | `request_id`, `uid_hash`, `timestamp` |
-| `smartbin/{deviceId}/command/auth` | Backend → gateway | `request_id`, `found`, `name`, `balance` |
-| `smartbin/{deviceId}/telemetry/deposit` | Gateway → backend | `transaction_id`, `uid_hash`, `type`, `item_label`, `weight_g`, `confidence`, `timestamp` |
-| `smartbin/{deviceId}/command/deposit` | Backend → gateway | `transaction_id`, `points`, `balance`, `status`, `duplicate` |
-| `smartbin/{deviceId}/telemetry/status` | Gateway → backend | `state`, `compartments`, `sekat_cm`, `ai_online`, `uptime_s`, `timestamp` |
-| `smartbin/{deviceId}/command/control` | Backend → gateway | `command_id`, `command`, `timestamp` |
+| `smartbin/esp2/telemetry/auth` | ESP2 → backend | `request_id`, `uid_hash`, `timestamp` |
+| `smartbin/esp2/command/auth` | Backend → ESP2 → ESP1 via UART | `request_id`, `found`, `name`, `balance` |
+| `smartbin/esp1/telemetry/deposit` | ESP1 → backend | `transaction_id`, `uid_hash`, `type`, `item_label`, `weight_g`, `confidence`, `timestamp` |
+| `smartbin/esp1/command/deposit` | Backend → ESP1 | `transaction_id`, `points`, `balance`, `status`, `duplicate` |
+| `smartbin/{deviceId}/telemetry/status` | ESP1/ESP2 → backend | ESP1: `state`, `compartments`, `sekat_cm`, `ai_online`, `uptime_s`; ESP2: `state`, `pn532_online`; keduanya: `timestamp` |
+| `smartbin/esp1/command/control` | Backend → ESP1 | `command_id`, `command`, `timestamp` |
 
-Gunakan QoS 1 untuk transaksi, status, dan command. Gateway berlangganan `command/auth`, `command/deposit`, dan `command/control`. Balasan dicocokkan dengan `request_id` atau `transaction_id`. Backend mengabaikan duplikat setoran berdasarkan `transaction_id` dan mengembalikan hasil transaksi semula. LWT pada topic status harus membawa `state: OFFLINE`. PUBACK MQTT bukan bukti command fisik sudah selesai.
+Gunakan QoS 1 untuk transaksi, status, dan command. ESP2 berlangganan `smartbin/esp2/command/auth`; ESP1 berlangganan `smartbin/esp1/command/deposit` dan `smartbin/esp1/command/control`. Balasan dicocokkan dengan `request_id` atau `transaction_id`. Backend mengabaikan duplikat setoran berdasarkan `transaction_id` dan mengembalikan hasil transaksi semula. Masing-masing LWT pada topic status membawa `state: OFFLINE`. PUBACK MQTT bukan bukti command fisik sudah selesai.
 
 ```json
 {
@@ -197,9 +197,10 @@ Keduanya 3,3 V, jadi cukup tiga kabel: TX, RX, dan GND bersama.
 | --- | --- | --- |
 | `CARD_IN <uid_hash>` | B → A | Kartu masuk slot |
 | `CARD_OUT` | B → A | Kartu dicabut |
-| `MQTT_PUB <topik> <json>` | A → B | Minta B mempublikasikan |
-| `MQTT_MSG <topik> <json>` | B → A | Pesan masuk dari broker |
+| `MQTT_MSG <topik> <json>` | B → A | Balasan backend, termasuk hasil validasi kartu |
 | `NET <online\|offline>` | B → A | Status koneksi, dikirim saat berubah |
+
+ESP32-A menggunakan koneksi MQTT miliknya sendiri untuk status mesin, sensor, setoran, dan command controller. Firmware ESP32-B yang ada masih mengenali `MQTT_PUB <topik> <json>` sebagai jalur kompatibilitas lama; firmware ESP32-A baru tidak boleh menggunakannya sebagai proxy dan harus memublikasikan langsung dengan credential ESP1.
 
 ### Unggah foto (laptop → backend, HTTPS)
 

@@ -31,7 +31,7 @@ describe("MachineTelemetryService", () => {
     };
     const database = {
       collection: jest.fn((name: string) =>
-        name === "machine_events" ? machineEvents : machineLatest,
+        name === "machine_events_esp1" ? machineEvents : machineLatest,
       ),
     };
     const mongo = { db: jest.fn(() => database) };
@@ -55,10 +55,13 @@ describe("MachineTelemetryService", () => {
     expect(update.$set).not.toHaveProperty("_id");
     expect(update.$set).toHaveProperty("deviceId", "esp1");
     expect(machineEvents.insertOne).toHaveBeenCalledTimes(1);
-    expect(smartbin.validateMqttDevice).toHaveBeenCalledWith("esp1");
+    expect(database.collection).toHaveBeenCalledWith("machine_events_esp1");
+    expect(database.collection).toHaveBeenCalledWith("machine_latest_esp1");
+    expect(smartbin.validateMqttDevice).toHaveBeenCalledWith("esp1", undefined);
   });
 
   it("does not let non-status telemetry overwrite the latest machine snapshot", async () => {
+    const validateMqttDevice = jest.fn().mockResolvedValue(undefined);
     const updateOne = jest.fn();
     const machineEvents = {
       insertOne: jest.fn().mockResolvedValue({
@@ -68,15 +71,14 @@ describe("MachineTelemetryService", () => {
     };
     const database = {
       collection: jest.fn((name: string) =>
-        name === "machine_events"
+        name === "machine_events_esp1"
           ? machineEvents
           : { updateOne, findOne: jest.fn() },
       ),
     };
-    const service = new MachineTelemetryService(
-      new ConfigService(),
-      {} as unknown as SmartbinService,
-    );
+    const service = new MachineTelemetryService(new ConfigService(), {
+      validateMqttDevice,
+    } as unknown as SmartbinService);
     service["mongo"] = {
       db: jest.fn(() => database),
     } as unknown as MongoClient;
@@ -88,5 +90,58 @@ describe("MachineTelemetryService", () => {
 
     expect(machineEvents.insertOne).toHaveBeenCalledTimes(1);
     expect(updateOne).not.toHaveBeenCalled();
+    expect(database.collection).toHaveBeenCalledWith("machine_events_esp1");
+    expect(validateMqttDevice).toHaveBeenCalledWith("esp1", "CONTROLLER");
+  });
+
+  it("writes ESP2 status to its own event and latest collections", async () => {
+    const collectionNames: string[] = [];
+    const events = {
+      insertOne: jest.fn().mockResolvedValue({ insertedId: new ObjectId() }),
+    };
+    const latest = {
+      updateOne: jest.fn().mockResolvedValue({ acknowledged: true }),
+    };
+    const database = {
+      collection: jest.fn((name: string) => {
+        collectionNames.push(name);
+        return name === "machine_events_esp2" ? events : latest;
+      }),
+    };
+    const service = new MachineTelemetryService(new ConfigService(), {
+      validateMqttDevice: jest.fn().mockResolvedValue(undefined),
+    } as unknown as SmartbinService);
+    service["mongo"] = {
+      db: jest.fn(() => database),
+    } as unknown as MongoClient;
+
+    await service["handleMessage"](
+      "smartbin/esp2/telemetry/status",
+      Buffer.from(
+        '{"timestamp":"2026-10-31T09:30:00Z","state":"IDLE","pn532_online":true}',
+      ),
+    );
+
+    expect(collectionNames).toContain("machine_events_esp2");
+    expect(collectionNames).toContain("machine_latest_esp2");
+    expect(events.insertOne).toHaveBeenCalledTimes(1);
+    expect(latest.updateOne).toHaveBeenCalledTimes(1);
+  });
+
+  it("requires the card-reader role for card authentication messages", async () => {
+    const validateMqttDevice = jest
+      .fn()
+      .mockRejectedValue(new Error("Wrong device role"));
+    const service = new MachineTelemetryService(new ConfigService(), {
+      validateMqttDevice,
+    } as unknown as SmartbinService);
+
+    await expect(
+      service["handleMessage"](
+        "smartbin/esp2/telemetry/auth",
+        Buffer.from('{"request_id":"request-1","uid_hash":"hash"}'),
+      ),
+    ).rejects.toThrow("Wrong device role");
+    expect(validateMqttDevice).toHaveBeenCalledWith("esp2", "CARD_READER");
   });
 });

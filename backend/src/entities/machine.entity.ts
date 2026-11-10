@@ -7,6 +7,7 @@ import {
   UpdateDateColumn,
 } from "typeorm";
 import { DepositEntity } from "./deposit.entity";
+import { MachineDeviceEntity } from "./machine-device.entity";
 
 @Entity("machines")
 export class MachineEntity {
@@ -24,6 +25,9 @@ export class MachineEntity {
 
   @OneToMany(() => DepositEntity, (deposit) => deposit.machine)
   deposits!: DepositEntity[];
+
+  @OneToMany(() => MachineDeviceEntity, (device) => device.machine)
+  devices!: MachineDeviceEntity[];
 
   @CreateDateColumn({
     name: "created_at",

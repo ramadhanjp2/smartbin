@@ -26,12 +26,6 @@ constexpr uint16_t kBrokerPort = 443;
 constexpr uint32_t kPublishIntervalMs = 10000;
 constexpr uint32_t kClockRetryIntervalMs = 30000;
 constexpr char kTestState[] = "IDLE";
-constexpr uint8_t kOrganicFillPct = 39;
-constexpr uint8_t kInorganicFillPct = 65;
-constexpr uint8_t kResiduFillPct = 12;
-constexpr uint16_t kOrganicDistanceCm = 48;
-constexpr uint16_t kInorganicDistanceCm = 28;
-constexpr uint16_t kResiduDistanceCm = 52;
 
 WebSocketsClient webSocket;
 bool clockReady = false;
@@ -160,19 +154,10 @@ bool publishTestMessage()
         payload,
         sizeof(payload),
         "{\"schema_version\":1,\"device_id\":\"%s\",\"timestamp\":\"%s\","
-        "\"state\":\"%s\",\"compartments\":{\"organik_fill_pct\":%u,"
-        "\"anorganik_fill_pct\":%u,\"residu_fill_pct\":%u},"
-        "\"sekat_cm\":{\"organik\":%u,\"anorganik\":%u,\"residu\":%u},"
-        "\"ai_online\":false,\"uptime_s\":%lu,\"test_mode\":true}",
+        "\"state\":\"%s\",\"test_mode\":true,\"uptime_s\":%lu}",
         kDeviceId,
         timestamp,
         kTestState,
-        static_cast<unsigned>(kOrganicFillPct),
-        static_cast<unsigned>(kInorganicFillPct),
-        static_cast<unsigned>(kResiduFillPct),
-        static_cast<unsigned>(kOrganicDistanceCm),
-        static_cast<unsigned>(kInorganicDistanceCm),
-        static_cast<unsigned>(kResiduDistanceCm),
         static_cast<unsigned long>(millis() / 1000));
     if (payloadLength <= 0 ||
         static_cast<size_t>(payloadLength) >= sizeof(payload)) {

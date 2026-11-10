@@ -212,6 +212,19 @@ class ApiSmartbinRepository implements SmartbinRepository {
     return rows.map((row) {
       final json = _asMap(row);
       final status = _enumValue(MachineStatus.values, _stringValue(json['status']).toLowerCase(), (value) => value.name, 'machine status');
+      final devices = json['devices'] == null
+          ? const <MachineDevice>[]
+          : _asList(json['devices']).map((item) {
+              final device = _asMap(item);
+              final lastSeen = device['lastSeen'];
+              return MachineDevice(
+                deviceId: _stringValue(device['deviceId']),
+                role: _stringValue(device['role']),
+                state: _stringValue(device['state'], fallback: 'OFFLINE'),
+                online: device['online'] == true,
+                lastSeen: lastSeen == null ? null : _dateValue(lastSeen),
+              );
+            }).toList();
       return Machine(
         id: _stringValue(json['id']),
         deviceId: _stringValue(json['deviceId'], fallback: _stringValue(json['code'], fallback: _stringValue(json['id']))),
@@ -228,6 +241,7 @@ class ApiSmartbinRepository implements SmartbinRepository {
         residuCmLeft: _intValue(json['residuCmLeft'], fallback: 0),
         temperatureC: 0,
         modules: const [],
+        devices: devices,
       );
     }).toList();
   }
@@ -412,7 +426,11 @@ class ApiSmartbinRepository implements SmartbinRepository {
     return rows.map((row) {
       final json = _asMap(row);
       final parts = _stringValue(json['date']).split('-').map(int.parse).toList();
-      return DailyWeight(date: DateTime.utc(parts[0], parts[1], parts[2]), weightKg: _doubleValue(json['weightKg']));
+      return DailyWeight(
+        date: DateTime.utc(parts[0], parts[1], parts[2]),
+        weightKg: _doubleValue(json['weightKg']),
+        depositCount: _intValue(json['depositCount'], fallback: _intValue(json['count'])),
+      );
     }).toList();
   }
 

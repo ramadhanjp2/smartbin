@@ -18,6 +18,7 @@ import { RateEntity } from "./entities/rate.entity";
 import { RefreshSessionEntity } from "./entities/refresh-session.entity";
 import { UserEntity } from "./entities/user.entity";
 import { PushDeviceEntity } from "./entities/push-device.entity";
+import { MachineDeviceEntity } from "./entities/machine-device.entity";
 import { PushNotificationService } from "./push-notification.service";
 
 const entities = [
@@ -26,6 +27,7 @@ const entities = [
   DepositEntity,
   PointLedgerEntity,
   MachineEntity,
+  MachineDeviceEntity,
   RateEntity,
   NotificationEntity,
   RefreshSessionEntity,

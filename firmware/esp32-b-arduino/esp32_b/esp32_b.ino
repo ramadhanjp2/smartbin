@@ -37,8 +37,8 @@ constexpr int kPn532SclPin = 22;
 constexpr int kCardSlotPin = 4;
 constexpr int kUartRxPin = 16;
 constexpr int kUartTxPin = 17;
-constexpr int kPn532IrqUnusedPin = 34;
-constexpr int kPn532ResetUnusedPin = 27;
+constexpr int kPn532IrqUnusedPin = -1;
+constexpr int kPn532ResetUnusedPin = -1;
 
 constexpr uint32_t kHeartbeatIntervalMs = 10000;
 constexpr uint32_t kCardSlotDebounceMs = 50;

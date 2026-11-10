@@ -27,6 +27,10 @@ import {
 import { CardEntity } from "./entities/card.entity";
 import { DepositEntity } from "./entities/deposit.entity";
 import { MachineEntity } from "./entities/machine.entity";
+import {
+  MachineDeviceEntity,
+  MachineDeviceRole,
+} from "./entities/machine-device.entity";
 import { NotificationEntity } from "./entities/notification.entity";
 import { PointLedgerEntity } from "./entities/point-ledger.entity";
 import { RateEntity } from "./entities/rate.entity";
@@ -74,6 +78,8 @@ export class SmartbinService implements OnModuleInit, OnModuleDestroy {
     private readonly ledger: Repository<PointLedgerEntity>,
     @InjectRepository(MachineEntity)
     private readonly machinesRepo: Repository<MachineEntity>,
+    @InjectRepository(MachineDeviceEntity)
+    private readonly machineDevicesRepo: Repository<MachineDeviceEntity>,
     @InjectRepository(RateEntity)
     private readonly ratesRepo: Repository<RateEntity>,
     @InjectRepository(NotificationEntity)
@@ -675,7 +681,7 @@ export class SmartbinService implements OnModuleInit, OnModuleDestroy {
   /** Berat sampah per hari (WIB, UTC+7) untuk grafik admin; hari tanpa setoran bernilai 0. */
   async adminDailyWeights(
     days: number,
-  ): Promise<Array<{ date: string; weightKg: number }>> {
+  ): Promise<Array<{ date: string; depositCount: number; weightKg: number }>> {
     const wibOffsetMs = 7 * 60 * 60_000;
     const wibNow = new Date(Date.now() + wibOffsetMs);
     const firstDay = Date.UTC(
@@ -690,19 +696,30 @@ export class SmartbinService implements OnModuleInit, OnModuleDestroy {
         "bucket",
       )
       .addSelect("COALESCE(SUM(deposit.weightG), 0)", "weightG")
+      .addSelect("COUNT(*)", "depositCount")
       .where("deposit.deviceTime >= :since", {
         since: new Date(firstDay - wibOffsetMs),
       })
       .groupBy("bucket")
-      .getRawMany<{ bucket: string; weightG: string }>();
-    const byDay = new Map(rows.map((row) => [row.bucket, Number(row.weightG)]));
+      .getRawMany<{ bucket: string; weightG: string; depositCount: string }>();
+    const byDay = new Map(
+      rows.map((row) => [
+        row.bucket,
+        {
+          weightG: Number(row.weightG),
+          depositCount: Number(row.depositCount),
+        },
+      ]),
+    );
     return Array.from({ length: days }, (_, index) => {
       const date = new Date(firstDay + index * 24 * 60 * 60_000)
         .toISOString()
         .slice(0, 10);
+      const daily = byDay.get(date);
       return {
         date,
-        weightKg: Number(((byDay.get(date) ?? 0) / 1000).toFixed(3)),
+        depositCount: daily?.depositCount ?? 0,
+        weightKg: Number(((daily?.weightG ?? 0) / 1000).toFixed(3)),
       };
     });
   }
@@ -767,14 +784,27 @@ export class SmartbinService implements OnModuleInit, OnModuleDestroy {
   }
 
   async machines(): Promise<Record<string, unknown>[]> {
-    const rows = await this.machinesRepo.find({ order: { name: "ASC" } });
-    return rows.map((machine) => ({
-      id: machine.id,
-      code: machine.code,
-      deviceId: this.deviceIdForMachineCode(machine.code),
-      name: machine.name,
-      location: machine.location,
-    }));
+    const rows = await this.machinesRepo.find({
+      relations: { devices: true },
+      order: { name: "ASC" },
+    });
+    return rows.map((machine) => {
+      const devices = [...(machine.devices ?? [])].sort((a, b) =>
+        a.role.localeCompare(b.role),
+      );
+      const controller = devices.find((device) => device.role === "CONTROLLER");
+      return {
+        id: machine.id,
+        code: machine.code,
+        deviceId: controller?.deviceId ?? null,
+        devices: devices.map(({ deviceId, role }) => ({
+          deviceId,
+          role: role.toLowerCase(),
+        })),
+        name: machine.name,
+        location: machine.location,
+      };
+    });
   }
 
   async resolveDeviceId(idOrCode: string): Promise<string> {
@@ -786,7 +816,8 @@ export class SmartbinService implements OnModuleInit, OnModuleDestroy {
         code: "MACHINE_NOT_FOUND",
         message: "Mesin tidak ditemukan.",
       });
-    const deviceId = this.deviceIdForMachineCode(machine.code);
+    const device = await this.deviceForMachineRole(machine.code, "CONTROLLER");
+    const deviceId = device?.deviceId;
     if (!deviceId)
       throw new ConflictException({
         code: "MACHINE_NOT_CONFIGURED",
@@ -796,26 +827,34 @@ export class SmartbinService implements OnModuleInit, OnModuleDestroy {
   }
 
   async validateCaptureDevice(deviceId: string): Promise<void> {
-    const machineCode = this.machineCodeForDeviceId(deviceId);
-    if (
-      !machineCode ||
-      !(await this.machinesRepo.findOneBy({ code: machineCode }))
-    )
+    if (!(await this.machineDevicesRepo.findOneBy({ deviceId })))
       throw new NotFoundException({
         code: "MACHINE_NOT_FOUND",
         message: "Perangkat MQTT tidak terdaftar.",
       });
   }
 
-  async validateMqttDevice(deviceId: string): Promise<void> {
-    const machineCode = this.machineCodeForDeviceId(deviceId);
-    if (
-      !machineCode ||
-      !(await this.machinesRepo.findOneBy({ code: machineCode }))
-    )
+  async validateMqttDevice(
+    deviceId: string,
+    expectedRole?: MachineDeviceRole,
+  ): Promise<void> {
+    const device = await this.machineDevicesRepo.findOneBy({ deviceId });
+    if (!device)
       throw new NotFoundException(
         `MQTT device is not provisioned: ${deviceId}`,
       );
+    if (expectedRole && device.role !== expectedRole)
+      throw new ForbiddenException(
+        `MQTT device ${deviceId} is not provisioned for role ${expectedRole}`,
+      );
+  }
+
+  async mqttDeviceIds(): Promise<string[]> {
+    const devices = await this.machineDevicesRepo.find({
+      select: { deviceId: true },
+      order: { deviceId: "ASC" },
+    });
+    return devices.map(({ deviceId }) => deviceId);
   }
 
   async resolveStatusDeviceId(
@@ -853,10 +892,16 @@ export class SmartbinService implements OnModuleInit, OnModuleDestroy {
         code: "MACHINE_NOT_FOUND",
         message: "Mesin tidak ditemukan.",
       });
-    this.assertMachineKey(
-      machineKey,
-      this.deviceIdForMachineCode(machine.code) ?? undefined,
+    const controller = await this.deviceForMachineRole(
+      machine.code,
+      "CONTROLLER",
     );
+    if (!controller)
+      throw new ConflictException({
+        code: "MACHINE_NOT_CONFIGURED",
+        message: "ESP1 controller belum ditautkan ke mesin ini.",
+      });
+    this.assertMachineKey(machineKey, controller.deviceId);
     const uidHash = this.cardHash(dto.uid);
     return this.createDeposit(
       machine,
@@ -897,12 +942,17 @@ export class SmartbinService implements OnModuleInit, OnModuleDestroy {
     status: string;
     duplicate: boolean;
   }> {
-    const machineCode = this.machineCodeForDeviceId(deviceId);
-    if (!machineCode)
+    const device = await this.machineDevicesRepo.findOne({
+      where: { deviceId },
+      relations: { machine: true },
+    });
+    if (!device)
       throw new NotFoundException(`MQTT device is not mapped: ${deviceId}`);
-    const machine = await this.machinesRepo.findOneBy({ code: machineCode });
-    if (!machine)
-      throw new NotFoundException(`Machine is not provisioned: ${machineCode}`);
+    if (device.role !== "CONTROLLER")
+      throw new ForbiddenException(
+        `MQTT device ${deviceId} cannot submit machine deposits`,
+      );
+    const machine = device.machine;
     const transactionId = body.transaction_id;
     const uidHash = body.uid_hash;
     const type = body.type;
@@ -1223,32 +1273,14 @@ export class SmartbinService implements OnModuleInit, OnModuleDestroy {
       .digest("hex");
   }
 
-  private machineCodeForDeviceId(deviceId: string): string | undefined {
-    const mapping = this.config.get(
-      "MQTT_DEVICE_MACHINE_MAP",
-      "esp1=bin-01,esp2=bin-02",
-    );
-    for (const entry of mapping.split(",")) {
-      const [configuredDeviceId, machineCode] = entry
-        .split("=")
-        .map((part: string) => part.trim());
-      if (configuredDeviceId === deviceId && machineCode) return machineCode;
-    }
-    return undefined;
-  }
-
-  private deviceIdForMachineCode(machineCode: string): string | null {
-    const mapping = this.config.get(
-      "MQTT_DEVICE_MACHINE_MAP",
-      "esp1=bin-01,esp2=bin-02",
-    );
-    for (const entry of mapping.split(",")) {
-      const [deviceId, configuredMachineCode] = entry
-        .split("=")
-        .map((part: string) => part.trim());
-      if (configuredMachineCode === machineCode && deviceId) return deviceId;
-    }
-    return null;
+  private deviceForMachineRole(
+    machineCode: string,
+    role: MachineDeviceRole,
+  ): Promise<MachineDeviceEntity | null> {
+    return this.machineDevicesRepo.findOne({
+      where: { machine: { code: machineCode }, role },
+      relations: { machine: true },
+    });
   }
 
   private hashToken(token: string): string {

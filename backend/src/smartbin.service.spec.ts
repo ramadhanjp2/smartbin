@@ -4,6 +4,7 @@ import { DataSource, Repository } from "typeorm";
 import { CardEntity } from "./entities/card.entity";
 import { DepositEntity } from "./entities/deposit.entity";
 import { MachineEntity } from "./entities/machine.entity";
+import { MachineDeviceEntity } from "./entities/machine-device.entity";
 import { NotificationEntity } from "./entities/notification.entity";
 import { PointLedgerEntity } from "./entities/point-ledger.entity";
 import { RateEntity } from "./entities/rate.entity";
@@ -13,6 +14,81 @@ import { CaptureStorageService } from "./capture-storage.service";
 import { SmartbinService } from "./smartbin.service";
 
 describe("SmartbinService token response", () => {
+  it("returns both device roles while preserving the controller deviceId", async () => {
+    const machines = {
+      find: jest.fn().mockResolvedValue([
+        {
+          id: "machine-1",
+          code: "bin-01",
+          name: "SmartBIN Unit #01",
+          location: "Lobby",
+          devices: [
+            { deviceId: "esp2", role: "CARD_READER" },
+            { deviceId: "esp1", role: "CONTROLLER" },
+          ],
+        },
+      ]),
+    };
+    const service = new SmartbinService(
+      {} as Repository<UserEntity>,
+      {} as Repository<CardEntity>,
+      {} as Repository<DepositEntity>,
+      {} as Repository<PointLedgerEntity>,
+      machines as unknown as Repository<MachineEntity>,
+      {} as Repository<MachineDeviceEntity>,
+      {} as Repository<RateEntity>,
+      {} as Repository<NotificationEntity>,
+      {} as Repository<RefreshSessionEntity>,
+      {} as DataSource,
+      {} as JwtService,
+      new ConfigService(),
+      {} as CaptureStorageService,
+      {} as never,
+    );
+
+    await expect(service.machines()).resolves.toEqual([
+      {
+        id: "machine-1",
+        code: "bin-01",
+        deviceId: "esp1",
+        devices: [
+          { deviceId: "esp2", role: "card_reader" },
+          { deviceId: "esp1", role: "controller" },
+        ],
+        name: "SmartBIN Unit #01",
+        location: "Lobby",
+      },
+    ]);
+  });
+
+  it("rejects MQTT messages from a device with the wrong registered role", async () => {
+    const machineDevices = {
+      findOneBy: jest
+        .fn()
+        .mockResolvedValue({ deviceId: "esp1", role: "CONTROLLER" }),
+    };
+    const service = new SmartbinService(
+      {} as Repository<UserEntity>,
+      {} as Repository<CardEntity>,
+      {} as Repository<DepositEntity>,
+      {} as Repository<PointLedgerEntity>,
+      {} as Repository<MachineEntity>,
+      machineDevices as unknown as Repository<MachineDeviceEntity>,
+      {} as Repository<RateEntity>,
+      {} as Repository<NotificationEntity>,
+      {} as Repository<RefreshSessionEntity>,
+      {} as DataSource,
+      {} as JwtService,
+      new ConfigService(),
+      {} as CaptureStorageService,
+      {} as never,
+    );
+
+    await expect(
+      service.validateMqttDevice("esp1", "CARD_READER"),
+    ).rejects.toThrow("not provisioned for role CARD_READER");
+  });
+
   it("returns all admin deposits, including unlinked cards and residu", async () => {
     const deposits = {
       find: jest.fn().mockResolvedValue([
@@ -34,6 +110,7 @@ describe("SmartbinService token response", () => {
       deposits as unknown as Repository<DepositEntity>,
       {} as Repository<PointLedgerEntity>,
       {} as Repository<MachineEntity>,
+      {} as Repository<MachineDeviceEntity>,
       {} as Repository<RateEntity>,
       {} as Repository<NotificationEntity>,
       {} as Repository<RefreshSessionEntity>,
@@ -88,6 +165,7 @@ describe("SmartbinService token response", () => {
       {} as Repository<DepositEntity>,
       {} as Repository<PointLedgerEntity>,
       {} as Repository<MachineEntity>,
+      {} as Repository<MachineDeviceEntity>,
       {} as Repository<RateEntity>,
       {} as Repository<NotificationEntity>,
       sessions as unknown as Repository<RefreshSessionEntity>,
