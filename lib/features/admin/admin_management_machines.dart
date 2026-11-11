@@ -3,36 +3,88 @@ part of 'admin_management_screen.dart';
 class _MachineManagement extends ConsumerWidget {
   const _MachineManagement({required this.machines});
   final List<Machine> machines;
+
   @override
-  Widget build(BuildContext context, WidgetRef ref) => Column(
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: [
-      FilledButton.icon(
-        onPressed: machines.isEmpty ? null : () => _configure(context, ref, machines.first),
-        icon: const Icon(Icons.tune),
-        label: const Text('Konfigurasi Mesin'),
-      ),
-      const SizedBox(height: 12),
-      if (machines.isEmpty)
-        const SectionCard(child: Text('Mesin belum tersedia pada database. Setelah backend dijalankan ulang, mesin utama akan dibuat otomatis.')),
-      for (final machine in machines.take(1))
-        SectionCard(
-          padding: const EdgeInsets.all(12),
-          child: ListTile(
-            contentPadding: EdgeInsets.zero,
-            leading: IconTile(icon: Icons.delete_sweep_outlined, size: 46),
-            title: Text(machine.name, maxLines: 2, overflow: TextOverflow.ellipsis),
-            subtitle: Text(
-              '${machine.location}\n${machine.status.label} • Organik ${machine.organicFill}% • Anorganik ${machine.inorganicFill}% • Residu ${machine.residuFill}%',
-              maxLines: 4,
-              overflow: TextOverflow.ellipsis,
+  Widget build(BuildContext context, WidgetRef ref) {
+    final p = context.palette;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (machines.isEmpty)
+          const SectionCard(child: Text('Mesin belum tersedia pada database. Setelah backend dijalankan ulang, mesin utama akan dibuat otomatis.')),
+        for (final machine in machines) ...[
+          SectionCard(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    IconTile(icon: Icons.delete_sweep_outlined, size: 48),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            machine.name,
+                            style: context.text.titleMedium?.copyWith(color: p.textPrimary, fontWeight: FontWeight.w800),
+                          ),
+                          Text(
+                            machine.location.isEmpty ? 'Lokasi belum diatur' : machine.location,
+                            style: context.text.bodySmall?.copyWith(color: p.textMuted),
+                          ),
+                        ],
+                      ),
+                    ),
+                    StatusPill(label: machine.status.label, tone: _adminMachineTone(machine.status), dot: true),
+                  ],
+                ),
+                const SizedBox(height: 16),
+                Text('Heartbeat perangkat', style: context.text.labelLarge?.copyWith(color: p.textSecondary)),
+                const SizedBox(height: 8),
+                if (machine.devices.isEmpty) Text('Perangkat ESP belum terdaftar.', style: context.text.bodySmall?.copyWith(color: p.textMuted)),
+                for (final device in machine.devices)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: Row(
+                      children: [
+                        Icon(
+                          device.online ? Icons.check_circle_outline : Icons.cloud_off_outlined,
+                          size: 18,
+                          color: device.online ? p.success : p.error,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(device.label, style: context.text.labelMedium?.copyWith(color: p.textSecondary)),
+                        ),
+                        Text(
+                          device.lastSeen == null ? 'Belum ada heartbeat' : Fmt.ago(device.lastSeen!, DateTime.now()),
+                          style: context.text.labelSmall?.copyWith(color: p.textMuted),
+                        ),
+                      ],
+                    ),
+                  ),
+                const SizedBox(height: 8),
+                Text('Kapasitas kompartemen', style: context.text.labelLarge?.copyWith(color: p.textSecondary)),
+                const SizedBox(height: 8),
+                _MachineCapacityIndicator(label: 'Organik', fill: machine.organicFill, cmLeft: machine.organicCmLeft),
+                _MachineCapacityIndicator(label: 'Anorganik', fill: machine.inorganicFill, cmLeft: machine.inorganicCmLeft),
+                _MachineCapacityIndicator(label: 'Residu', fill: machine.residuFill, cmLeft: machine.residuCmLeft),
+                const SizedBox(height: 12),
+                OutlinedButton.icon(
+                  onPressed: () => _configure(context, ref, machine),
+                  icon: const Icon(Icons.tune),
+                  label: const Text('Konfigurasi mesin'),
+                ),
+              ],
             ),
-            isThreeLine: true,
-            trailing: IconButton(icon: const Icon(Icons.tune), tooltip: 'Konfigurasi', onPressed: () => _configure(context, ref, machine)),
           ),
-        ),
-    ],
-  );
+          const SizedBox(height: 12),
+        ],
+      ],
+    );
+  }
 
   Future<void> _configure(BuildContext context, WidgetRef ref, Machine? machine) async {
     if (machine == null) return;
@@ -52,6 +104,57 @@ class _MachineManagement extends ConsumerWidget {
     } catch (e) {
       if (context.mounted) showSnack(context, errorText(e));
     }
+  }
+}
+
+PillTone _adminMachineTone(MachineStatus status) => switch (status) {
+  MachineStatus.idle || MachineStatus.siap => PillTone.success,
+  MachineStatus.sibuk => PillTone.brand,
+  MachineStatus.penuh => PillTone.warning,
+  MachineStatus.gangguan || MachineStatus.offline => PillTone.error,
+};
+
+class _MachineCapacityIndicator extends StatelessWidget {
+  const _MachineCapacityIndicator({required this.label, required this.fill, required this.cmLeft});
+
+  final String label;
+  final int fill;
+  final int cmLeft;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    final value = fill.clamp(0, 100);
+    final color = value >= 90
+        ? p.error
+        : value >= 75
+        ? p.warning
+        : p.success;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Column(
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(label, style: context.text.bodySmall?.copyWith(color: p.textSecondary)),
+              ),
+              Text(
+                '$value% terisi',
+                style: context.text.labelSmall?.copyWith(color: p.textPrimary, fontWeight: FontWeight.w700),
+              ),
+              const SizedBox(width: 8),
+              Text(cmLeft > 0 ? 'Sisa $cmLeft cm' : '— cm', style: context.text.labelSmall?.copyWith(color: p.textMuted)),
+            ],
+          ),
+          const SizedBox(height: 5),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(999),
+            child: LinearProgressIndicator(value: value / 100, minHeight: 7, color: color, backgroundColor: color.withValues(alpha: .14)),
+          ),
+        ],
+      ),
+    );
   }
 }
 

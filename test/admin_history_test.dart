@@ -113,4 +113,38 @@ void main() {
 
     expect(repo.requestedCursors, isEmpty);
   });
+
+  testWidgets('tombol batal tambah pengguna menutup dialog tanpa meninggalkan halaman', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          sharedPrefsProvider.overrideWithValue(prefs),
+          repositoryProvider.overrideWithValue(MockSmartbinRepository(latency: Duration.zero)),
+          machinesRefreshIntervalProvider.overrideWithValue(null),
+        ],
+        child: MaterialApp(
+          theme: AppTheme.light(fontFamily: 'Roboto'),
+          locale: const Locale('id', 'ID'),
+          supportedLocales: const [Locale('id', 'ID')],
+          localizationsDelegates: GlobalMaterialLocalizations.delegates,
+          home: const AdminManagementScreen(initialTab: 1),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Tambah Pengguna'));
+    await tester.pumpAndSettle();
+    expect(find.text('Tambah pengguna'), findsOneWidget);
+
+    await tester.tap(find.text('Batal'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Tambah Pengguna'), findsOneWidget);
+    expect(find.text('Tambah pengguna'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
 }

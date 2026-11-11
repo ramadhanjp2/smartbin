@@ -425,12 +425,18 @@ class ApiSmartbinRepository implements SmartbinRepository {
     final rows = _asList(await _request('GET', 'admin/stats/daily', query: {'days': '$days'}));
     return rows.map((row) {
       final json = _asMap(row);
-      final parts = _stringValue(json['date']).split('-').map(int.parse).toList();
-      return DailyWeight(
-        date: DateTime.utc(parts[0], parts[1], parts[2]),
-        weightKg: _doubleValue(json['weightKg']),
-        depositCount: _intValue(json['depositCount'], fallback: _intValue(json['count'])),
-      );
+      final rawDate = _stringValue(json['date'], fallback: _stringValue(json['bucket'], fallback: ''));
+      final datePart = rawDate.length >= 10 ? rawDate.substring(0, 10) : rawDate;
+      final date = DateTime.tryParse('${datePart}T00:00:00Z');
+      if (date == null) throw const FormatException('Tanggal statistik setoran tidak valid.');
+      final rawCount = json['depositCount'] ?? json['count'] ?? 0;
+      final depositCount = switch (rawCount) {
+        num value => value.toInt(),
+        String value => int.tryParse(value),
+        _ => null,
+      };
+      if (depositCount == null) throw const FormatException('Jumlah setoran harian tidak valid.');
+      return DailyWeight(date: date, weightKg: _doubleValue(json['weightKg'] ?? 0), depositCount: depositCount);
     }).toList();
   }
 

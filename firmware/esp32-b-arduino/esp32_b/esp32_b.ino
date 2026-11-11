@@ -30,7 +30,6 @@ constexpr char kClientId[] = "smartbin-esp2";
 constexpr char kStatusTopic[] = "smartbin/esp2/telemetry/status";
 constexpr char kAuthTopic[] = "smartbin/esp2/telemetry/auth";
 constexpr char kAuthReplyTopic[] = "smartbin/esp2/command/auth";
-constexpr char kControlTopic[] = "smartbin/esp2/command/control";
 
 constexpr int kPn532SdaPin = 21;
 constexpr int kPn532SclPin = 22;
@@ -47,7 +46,6 @@ constexpr uint32_t kMqttKeepAliveMs = 15000;
 constexpr uint32_t kMqttPingTimeoutMs = 10000;
 constexpr size_t kMqttPacketCapacity = 1400;
 constexpr size_t kWebSocketPacketCapacity = 2048;
-constexpr size_t kUartLineCapacity = 1300;
 
 WebSocketsClient webSocket;
 Adafruit_PN532 pn532(kPn532IrqUnusedPin, kPn532ResetUnusedPin, &Wire);
@@ -65,8 +63,6 @@ bool mqttPingPending = false;
 
 char cardUidHash[65] = {};
 char pendingRequestId[37] = {};
-char uartLine[kUartLineCapacity] = {};
-size_t uartLineLength = 0;
 uint32_t slotCandidateSinceMs = 0;
 uint32_t lastHeartbeatMs = 0;
 uint32_t lastMqttPacketMs = 0;
@@ -383,39 +379,24 @@ void forwardMqttMessageToEsp32A(const char *topic, const char *payload)
     Serial2.printf("MQTT_MSG %s %s\n", topic, payload);
 }
 
-void handleAuthReply(const char *payload)
+bool handleAuthReply(const char *payload)
 {
     JsonDocument reply;
     if (deserializeJson(reply, payload) != DeserializationError::Ok) {
         Serial.println("[AUTH] Balasan bukan JSON valid.");
-        return;
+        return false;
     }
     const char *requestId = reply["request_id"] | "";
     if (!authRequestPending || strcmp(requestId, pendingRequestId) != 0) {
         Serial.println("[AUTH] Balasan tidak cocok dengan permintaan aktif.");
-        return;
+        return false;
     }
 
     authRequestPending = false;
     pendingRequestId[0] = '\0';
     const bool found = reply["found"] | false;
     Serial.println(found ? "[AUTH] Kartu terdaftar." : "[AUTH] Kartu belum terdaftar.");
-}
-
-void handleControlCommand(const char *payload)
-{
-    JsonDocument commandBody;
-    if (deserializeJson(commandBody, payload) != DeserializationError::Ok) {
-        Serial.println("[MQTT] Command bukan JSON valid.");
-        return;
-    }
-    const char *command = commandBody["command"] | "";
-    if (strcmp(command, "ping") == 0) {
-        Serial.println("[MQTT] Command ping diterima.");
-        publishStatus();
-    } else {
-        Serial.println("[MQTT] Command aktuator diabaikan pada firmware uji.");
-    }
+    return true;
 }
 
 bool decodeRemainingLength(
@@ -500,12 +481,9 @@ void handleMqttPublish(
     memcpy(payload, packet + offset, payloadLength);
     payload[payloadLength] = '\0';
 
-    if (strcmp(topic, kAuthReplyTopic) == 0) {
-        handleAuthReply(payload);
-    } else if (strcmp(topic, kControlTopic) == 0) {
-        handleControlCommand(payload);
+    if (strcmp(topic, kAuthReplyTopic) == 0 && handleAuthReply(payload)) {
+        forwardMqttMessageToEsp32A(topic, payload);
     }
-    forwardMqttMessageToEsp32A(topic, payload);
     if (qos == 1) {
         sendMqttAck(0x40, packetId);
     }
@@ -539,7 +517,6 @@ void processMqttPackets(const uint8_t *data, size_t dataLength)
             mqttPingPending = false;
             sendNetworkState(true);
             sendMqttSubscribe(kAuthReplyTopic);
-            sendMqttSubscribe(kControlTopic);
             Serial.println("[MQTT] WSS/MQTT tersambung.");
             publishStatus();
             if (cardActive) {
@@ -607,6 +584,9 @@ void webSocketEvent(WStype_t type, uint8_t *payload, size_t length)
         websocketConnected = false;
         mqttConnected = false;
         mqttPingPending = false;
+        authRequestPending = false;
+        authSent = false;
+        pendingRequestId[0] = '\0';
         sendNetworkState(false);
         Serial.println("[WSS] Terputus; akan mencoba menyambung ulang.");
         break;
@@ -633,53 +613,6 @@ void webSocketEvent(WStype_t type, uint8_t *payload, size_t length)
         break;
     default:
         break;
-    }
-}
-
-void readUartCommands()
-{
-    while (Serial2.available() > 0) {
-        const char value = static_cast<char>(Serial2.read());
-        if (value == '\r') {
-            continue;
-        }
-        if (value == '\n') {
-            uartLine[uartLineLength] = '\0';
-            if (strncmp(uartLine, "MQTT_PUB ", 9) == 0) {
-                char *topic = uartLine + 9;
-                char *separator = strchr(topic, ' ');
-                if (separator == nullptr) {
-                    Serial.println("[UART] Format MQTT_PUB tidak valid.");
-                } else {
-                    *separator = '\0';
-                    const char *payload = separator + 1;
-                    constexpr char kAllowedTopicPrefix[] =
-                        "smartbin/esp2/telemetry/";
-                    if (strncmp(topic, kAllowedTopicPrefix,
-                                sizeof(kAllowedTopicPrefix) - 1) == 0 &&
-                        topic[sizeof(kAllowedTopicPrefix) - 1] != '\0' &&
-                        strchr(topic, '+') == nullptr &&
-                        strchr(topic, '#') == nullptr &&
-                        payload[0] != '\0') {
-                        if (!sendMqttPublish(topic, payload)) {
-                            Serial.println("[UART] Publish MQTT gagal.");
-                        }
-                    } else {
-                        Serial.println("[UART] Topic MQTT_PUB tidak diizinkan.");
-                    }
-                }
-            } else if (uartLineLength > 0) {
-                Serial.println("[UART] Perintah ESP32-A diabaikan.");
-            }
-            uartLineLength = 0;
-            continue;
-        }
-        if (uartLineLength + 1 < sizeof(uartLine)) {
-            uartLine[uartLineLength++] = value;
-        } else {
-            uartLineLength = 0;
-            Serial.println("[UART] Baris terlalu panjang; dibuang.");
-        }
     }
 }
 
@@ -740,6 +673,7 @@ void checkAuthTimeout()
 {
     if (authRequestPending && elapsed(millis(), authStartedMs, kAuthTimeoutMs)) {
         authRequestPending = false;
+        authSent = false;
         pendingRequestId[0] = '\0';
         Serial.println("[AUTH] Waktu tunggu validasi habis.");
     }
@@ -848,7 +782,6 @@ void setup()
 void loop()
 {
     webSocket.loop();
-    readUartCommands();
     updateCardSlot();
     pollCardReader();
     checkAuthTimeout();

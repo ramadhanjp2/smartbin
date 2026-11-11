@@ -157,11 +157,12 @@ ACL membatasi setiap perangkat agar hanya dapat mengakses topiknya sendiri.
 cat > /opt/mqtt/mosquitto/config/acl <<'EOF'
 user esp1
 topic write smartbin/esp1/telemetry/#
-topic read smartbin/esp1/command/#
+topic read smartbin/esp1/command/deposit
+topic read smartbin/esp1/command/control
 
 user esp2
 topic write smartbin/esp2/telemetry/#
-topic read smartbin/esp2/command/#
+topic read smartbin/esp2/command/auth
 
 user smartbin_backend
 topic read smartbin/+/telemetry/#
@@ -314,11 +315,13 @@ ESP1 mengirim snapshot status mesin ke `smartbin/esp1/telemetry/status` setiap 1
     "residu": 52
   },
   "ai_online": true,
+  "actuators_enabled": false,
+  "scale_calibrated": false,
   "uptime_s": 86400
 }
 ```
 
-Nilai `state`: `IDLE`, `SIBUK`, `OFFLINE`, atau `GANGGUAN`; gunakan `PENUH` bila perangkat menerapkan status ringkas itu. ESP2 boleh mengirim heartbeat untuk status card reader, tetapi tidak mengirim kapasitas atau status mekanik. Backend menyimpan event dan snapshot di koleksi MongoDB khusus per device, misalnya `machine_events_esp1`/`machine_latest_esp1` dan `machine_events_esp2`/`machine_latest_esp2`; status mesin dan gauge diambil hanya dari ESP1. Metadata master mesin dan pemetaan ESP1/ESP2 tetap di MySQL. `device_id` harus sama dengan ID pada topik, serta terdaftar di `machine_devices` dengan role yang sesuai.
+Nilai `state`: `IDLE`, `SIBUK`, `OFFLINE`, atau `GANGGUAN`; gunakan `PENUH` bila perangkat menerapkan status ringkas itu. Arduino ESP1 melaporkan `GANGGUAN` dan `actuators_enabled:false` pada konfigurasi aman bawaan. Nilai jarak kosong 52 cm hanya sementara dan wajib dikalibrasi terhadap mesin sebelum memakai angka gauge. ESP2 mengirim heartbeat untuk status card reader, tetapi tidak mengirim kapasitas atau status mekanik. Backend menyimpan event dan snapshot di koleksi MongoDB khusus per device, misalnya `machine_events_esp1`/`machine_latest_esp1` dan `machine_events_esp2`/`machine_latest_esp2`; status mesin dan gauge diambil hanya dari ESP1. Metadata master mesin dan pemetaan ESP1/ESP2 tetap di MySQL. `device_id` harus sama dengan ID pada topik, serta terdaftar di `machine_devices` dengan role yang sesuai.
 
 `telemetry/status` adalah snapshot kanonis untuk memperbarui kondisi terkini per device di MongoDB. Topic `telemetry/sensor` hanya untuk diagnostik sensor mentah/kompatibilitas; backend menyimpannya sebagai event MongoDB, tetapi tidak menggunakannya sebagai pengganti snapshot status. Hanya pesan `status` yang memperbarui koleksi snapshot device tersebut; event `auth`, `deposit`, dan `sensor` tetap tercatat di koleksi event device tanpa menimpa snapshot status. Backend menolak `auth` dari role selain `CARD_READER`, dan menolak `deposit`/`sensor` dari role selain `CONTROLLER`. Pada startup pertama setelah pemisahan koleksi, backend menyalin data lama `machine_events` dan `machine_latest` ke koleksi device secara idempoten; koleksi sumber lama dibiarkan utuh.
 
@@ -337,6 +340,7 @@ ESP2 mengirim permintaan validasi kartu ke `smartbin/esp2/telemetry/auth`:
 ```
 
 Backend membalas melalui `smartbin/esp2/command/auth` dengan `request_id` yang sama serta `found`, `name`, dan `balance`.
+Firmware Arduino ESP2 hanya berlangganan topic balasan ini, mencocokkan `request_id`, lalu meneruskan balasan yang cocok ke ESP1 melalui UART. ESP2 tidak menjadi proxy publish untuk ESP1.
 
 ESP1 memublikasikan setoran ke `smartbin/esp1/telemetry/deposit`:
 
@@ -366,7 +370,7 @@ Backend dapat publish ke `smartbin/esp1/command/control`:
 }
 ```
 
-Command yang didukung: `reset_gangguan`, `buka_pintu`, `kalibrasi`, `ping`. Gunakan topik device yang tepat dan `command_id` unik. ACK QoS hanya memastikan broker menerima pesan, bukan bahwa aksi fisik selesai; gateway harus menerbitkan status/ACK aplikasi setelah menjalankan command.
+Sketch Arduino ESP1 menangani `ping` dan `reset_gangguan`; perintah lain ditolak. Aktuator/kalibrasi tidak didukung pada sketch ini dan aktuator tetap nonaktif pada build aman. Gunakan topik device yang tepat dan `command_id` unik. ACK QoS hanya memastikan broker menerima pesan, bukan bahwa aksi fisik selesai; gateway harus menerbitkan status/ACK aplikasi setelah menjalankan command.
 
 ### QoS, timeout, dan LWT
 

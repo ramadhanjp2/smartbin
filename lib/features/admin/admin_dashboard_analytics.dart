@@ -156,9 +156,9 @@ class _MachineInsights extends StatelessWidget {
           const SizedBox(height: 18),
           Row(
             children: [
-              _CompartmentGauge(label: 'Organik', value: machine.organicFill),
-              _CompartmentGauge(label: 'Anorganik', value: machine.inorganicFill),
-              _CompartmentGauge(label: 'Residu', value: machine.residuFill),
+              _CompartmentGauge(label: 'Organik', value: machine.organicFill, cmLeft: machine.organicCmLeft),
+              _CompartmentGauge(label: 'Anorganik', value: machine.inorganicFill, cmLeft: machine.inorganicCmLeft),
+              _CompartmentGauge(label: 'Residu', value: machine.residuFill, cmLeft: machine.residuCmLeft),
             ],
           ),
           if (machine.devices.isNotEmpty) ...[
@@ -170,10 +170,25 @@ class _MachineInsights extends StatelessWidget {
               runSpacing: 8,
               children: [
                 for (final device in machine.devices)
-                  StatusPill(
-                    label: '${device.label} · ${device.online ? device.state : 'Offline'}',
-                    tone: device.online ? PillTone.success : PillTone.error,
-                    icon: device.online ? Icons.check_circle_outline : Icons.cloud_off_outlined,
+                  Container(
+                    constraints: const BoxConstraints(minWidth: 140),
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                    decoration: BoxDecoration(color: p.cardMuted, borderRadius: BorderRadius.circular(14)),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        StatusPill(
+                          label: '${device.label} · ${device.online ? device.state : 'Offline'}',
+                          tone: device.online ? PillTone.success : PillTone.error,
+                          icon: device.online ? Icons.check_circle_outline : Icons.cloud_off_outlined,
+                        ),
+                        const SizedBox(height: 5),
+                        Text(
+                          device.lastSeen == null ? 'Belum ada heartbeat' : 'Heartbeat ${Fmt.ago(device.lastSeen!, DateTime.now())}',
+                          style: context.text.labelSmall?.copyWith(color: p.textMuted),
+                        ),
+                      ],
+                    ),
                   ),
               ],
             ),
@@ -185,9 +200,10 @@ class _MachineInsights extends StatelessWidget {
 }
 
 class _CompartmentGauge extends StatelessWidget {
-  const _CompartmentGauge({required this.label, required this.value});
+  const _CompartmentGauge({required this.label, required this.value, required this.cmLeft});
   final String label;
   final int value;
+  final int cmLeft;
 
   @override
   Widget build(BuildContext context) {
@@ -240,6 +256,7 @@ class _CompartmentGauge extends StatelessWidget {
               style: context.text.labelMedium?.copyWith(color: p.textSecondary),
             ),
             Text(status, style: context.text.labelSmall?.copyWith(color: color)),
+            Text(cmLeft > 0 ? 'Sisa $cmLeft cm' : 'Jarak belum tersedia', style: context.text.labelSmall?.copyWith(color: p.textMuted)),
           ],
         ),
       ),

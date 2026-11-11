@@ -23,6 +23,7 @@ class SmartbinAppBar extends ConsumerWidget implements PreferredSizeWidget {
     final p = context.palette;
     final unread = ref.watch(unreadCountProvider);
     final user = ref.watch(currentUserProvider);
+    final profilePath = user?.role == UserRole.admin ? '/admin/profile' : '/profile';
     return AppBar(
       toolbarHeight: 68,
       backgroundColor: p.card,
@@ -76,7 +77,7 @@ class SmartbinAppBar extends ConsumerWidget implements PreferredSizeWidget {
                 button: true,
                 label: 'Profil',
                 child: GestureDetector(
-                  onTap: () => context.go('/profile'),
+                  onTap: () => context.go(profilePath),
                   child: UserAvatar(user: user, size: 40),
                 ),
               ),
@@ -374,7 +375,7 @@ class ErrorView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = context.palette;
-    final msg = error is AppException ? error.toString() : 'Gagal memuat data. Periksa koneksi internet Anda.';
+    final msg = error is AppException ? error.toString() : 'Gagal memuat data. Silakan coba kembali.';
     return SectionCard(
       child: Column(
         children: [

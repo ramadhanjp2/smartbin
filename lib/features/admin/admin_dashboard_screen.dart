@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart' as intl;
 
+import '../../core/format/formatters.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/common.dart';
 import '../../data/models.dart';
@@ -41,15 +43,15 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen> {
     final p = context.palette;
     final machines = ref.watch(machinesProvider);
     final dailyWeights = ref.watch(adminDailyWeightsProvider);
-    final machinesNeedingReset = switch (machines) {
-      AsyncValue(:final value?) => value.where((machine) => machine.status == MachineStatus.gangguan).toList(),
-      _ => const <Machine>[],
-    };
-
     return Scaffold(
       appBar: SmartbinAppBar(
         title: 'Dashboard Admin',
         actions: [
+          IconButton(
+            tooltip: 'Profil admin',
+            onPressed: () => context.go('/admin/profile'),
+            icon: Icon(Icons.account_circle_outlined, color: p.textPrimary),
+          ),
           IconButton(
             tooltip: 'Keluar',
             onPressed: _logout,
@@ -68,7 +70,7 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen> {
           } on Exception {
             if (mounted) {
               ScaffoldMessenger.of(this.context)
-                  .showSnackBar(const SnackBar(content: Text('Gagal memperbarui dashboard. Periksa koneksi dan coba lagi.')));
+                  .showSnackBar(const SnackBar(content: Text('Dashboard gagal diperbarui. Periksa status server atau coba lagi.')));
             }
           }
         },
@@ -89,8 +91,8 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen> {
               _ => const SkeletonCard(height: 150),
             },
             const SizedBox(height: 20),
-            if (machinesNeedingReset.isNotEmpty) ...[
-              for (final machine in machinesNeedingReset) ...[_Controls(machine: machine), const SizedBox(height: 12)],
+            if (machines case AsyncValue(:final value?) when value.isNotEmpty) ...[
+              for (final machine in value) ...[_Controls(machine: machine), const SizedBox(height: 12)],
             ],
             _WeeklyDepositCard(state: dailyWeights, onRetry: () => ref.invalidate(adminDailyWeightsProvider)),
             const SizedBox(height: 12),

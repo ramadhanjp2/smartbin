@@ -84,7 +84,7 @@ class _UsersState extends ConsumerState<_Users> {
     String role = 'user';
     final ok = await showDialog<bool>(
       context: context,
-      builder: (_) => AlertDialog(
+      builder: (dialogContext) => AlertDialog(
         title: const Text('Tambah pengguna'),
         content: SingleChildScrollView(
           child: Column(
@@ -126,8 +126,8 @@ class _UsersState extends ConsumerState<_Users> {
           ),
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Batal')),
-          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Simpan')),
+          TextButton(onPressed: () => Navigator.of(dialogContext).pop(false), child: const Text('Batal')),
+          FilledButton(onPressed: () => Navigator.of(dialogContext).pop(true), child: const Text('Simpan')),
         ],
       ),
     );
@@ -150,7 +150,7 @@ class _UsersState extends ConsumerState<_Users> {
     String role = user.role;
     final ok = await showDialog<bool>(
       context: context,
-      builder: (_) => AlertDialog(
+      builder: (dialogContext) => AlertDialog(
         title: const Text('Edit pengguna'),
         content: SingleChildScrollView(
           child: Column(
@@ -186,8 +186,8 @@ class _UsersState extends ConsumerState<_Users> {
           ),
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Batal')),
-          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Simpan')),
+          TextButton(onPressed: () => Navigator.of(dialogContext).pop(false), child: const Text('Batal')),
+          FilledButton(onPressed: () => Navigator.of(dialogContext).pop(true), child: const Text('Simpan')),
         ],
       ),
     );
@@ -222,13 +222,13 @@ class _UsersState extends ConsumerState<_Users> {
   Future<void> _deleteUser(BuildContext context, AdminUserSummary user) async {
     final confirmed = await showDialog<bool>(
       context: context,
-      builder: (_) => AlertDialog(
+      builder: (dialogContext) => AlertDialog(
         title: const Text('Hapus pengguna?'),
         content: Text('${user.name} akan dihapus permanen dari database.'),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Batal')),
+          TextButton(onPressed: () => Navigator.of(dialogContext).pop(false), child: const Text('Batal')),
           FilledButton(
-            onPressed: () => Navigator.pop(context, true),
+            onPressed: () => Navigator.of(dialogContext).pop(true),
             style: FilledButton.styleFrom(backgroundColor: Colors.red),
             child: const Text('Hapus'),
           ),

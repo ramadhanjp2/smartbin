@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import '../../data/models.dart';
 import '../../features/admin/admin_dashboard_screen.dart';
 import '../../features/admin/admin_management_screen.dart';
+import '../../features/admin/admin_profile_screen.dart';
 import '../../features/auth/login_screen.dart';
 import '../../features/auth/register_screen.dart';
 import '../../features/card/link_ktp_screen.dart';
@@ -61,7 +62,13 @@ final routerProvider = Provider<GoRouter>((ref) {
         builder: (_, _, shell) => MainShell(shell: shell),
         branches: [
           StatefulShellBranch(
-            routes: [GoRoute(path: '/admin', builder: (_, _) => const AdminDashboardScreen())],
+            routes: [
+              GoRoute(
+                path: '/admin',
+                builder: (_, _) => const AdminDashboardScreen(),
+                routes: [GoRoute(path: 'profile', builder: (_, _) => const AdminProfileScreen())],
+              ),
+            ],
           ),
           StatefulShellBranch(
             routes: [GoRoute(path: '/admin/users', builder: (_, _) => const AdminManagementScreen(initialTab: 1))],
