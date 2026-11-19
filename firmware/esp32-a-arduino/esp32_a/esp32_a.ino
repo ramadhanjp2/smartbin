@@ -18,8 +18,9 @@
 #error "Gunakan Arduino-ESP32 core 3.0.4 atau lebih baru."
 #endif
 
-#if SMARTBIN_ENABLE_ACTUATORS && !SMARTBIN_HX711_CALIBRATION_CONFIGURED
-#error "Kalibrasi load cell sebelum mengaktifkan aktuator."
+#if SMARTBIN_ENABLE_ACTUATORS && !SMARTBIN_MOCK_LOADCELL && \
+    !SMARTBIN_HX711_CALIBRATION_CONFIGURED
+#error "Kalibrasi load cell sebelum mengaktifkan aktuator (atau pakai simulasi)."
 #endif
 
 namespace {
@@ -60,14 +61,20 @@ constexpr int kUartTxPin = 17;
 constexpr uint32_t kHeartbeatIntervalMs = 10000;
 constexpr uint32_t kSensorIntervalMs = 1000;
 constexpr uint32_t kSensorPublishIntervalMs = 5000;
+constexpr uint32_t kUltrasonicQuietTimeMs = 60;
 constexpr uint32_t kAiPingIntervalMs = 5000;
 constexpr uint32_t kAiTimeoutMs = 3000;
+// CLASSIFY mengambil beberapa frame lalu voting, jadi butuh waktu lebih lama dari PING.
+constexpr uint32_t kClassifyTimeoutMs = 10000;
 constexpr uint32_t kAuthTimeoutMs = 5000;
 constexpr uint32_t kWasteTimeoutMs = 30000;
 constexpr uint32_t kMqttKeepAliveMs = 15000;
 constexpr uint32_t kMqttPingTimeoutMs = 10000;
-constexpr uint32_t kDoorTimeoutMs = 2000;
+constexpr uint32_t kDoorTimeoutMs = 4000;
 constexpr uint32_t kPlatformTiltMs = 1500;
+// Batas menunggu berat kembali ke nol setelah platform datar lagi. Harus lebih
+// besar dari interval sensor (1 detik) agar minimal dua pembacaan sempat terjadi.
+constexpr uint32_t kDropVerifyMs = 4000;
 constexpr uint32_t kChuteRotateMs = 2000;
 constexpr uint32_t kDepositRetryIntervalMs = 5000;
 constexpr float kMinimumWeightG = 5.0f;
@@ -76,7 +83,7 @@ constexpr float kMaximumWeightG = 2000.0f;
 constexpr float kMinimumAiConfidence = 0.60f;
 constexpr size_t kMqttPacketCapacity = 1400;
 constexpr size_t kWebSocketPacketCapacity = 2048;
-constexpr size_t kUartLineCapacity = 1300;
+constexpr size_t kUartLineCapacity = 96;
 
 enum class MachineState {
     SafeLock,
@@ -105,7 +112,7 @@ HX711 loadCell;
 Servo doorServo;
 Servo platformServo;
 Servo chuteServo;
-LiquidCrystal_I2C lcd(0x27, 16, 2);
+LiquidCrystal_I2C lcd(SMARTBIN_LCD_I2C_ADDRESS, 16, 2);
 Compartment compartments[] = {
     {kOrganicTrigPin, kOrganicEchoPin, SMARTBIN_EMPTY_ORGANIC_CM, 0},
     {kInorganicTrigPin, kInorganicEchoPin, SMARTBIN_EMPTY_INORGANIC_CM, 0},
@@ -118,12 +125,15 @@ bool mqttPingPending = false;
 bool aiOnline = false;
 bool cardReaderOnline = false;
 bool cardPresent = false;
+bool mockWasteRequested = false;
 bool metalDetected = false;
 bool doorClosed = false;
 bool scaleReady = false;
 bool classificationReceived = false;
 bool depositReplyReceived = false;
 bool pendingDeposit = false;
+bool doorOpenCommanded = false;
+uint32_t doorCommandMs = 0;
 float weightG = 0;
 float classificationConfidence = 0;
 float measuredDepositWeightG = 0;
@@ -134,6 +144,7 @@ char wasteType[12] = "RESIDU";
 char faultCode[40] = {};
 char uartLine[kUartLineCapacity] = {};
 size_t uartLineLength = 0;
+bool uartLineOverflow = false;
 uint32_t lastHeartbeatMs = 0;
 uint32_t lastSensorMs = 0;
 uint32_t lastSensorPublishMs = 0;
@@ -153,6 +164,30 @@ MachineState state = MachineState::SafeLock;
 bool elapsed(uint32_t now, uint32_t then, uint32_t interval)
 {
     return static_cast<uint32_t>(now - then) >= interval;
+}
+
+const char *stateLabel(MachineState value)
+{
+    switch (value) {
+    case MachineState::SafeLock: return "SAFE_LOCK";
+    case MachineState::Idle: return "IDLE";
+    case MachineState::AuthPending: return "AUTH_PENDING";
+    case MachineState::AiPending: return "AI_PENDING";
+    case MachineState::AcceptingWaste: return "ACCEPTING_WASTE";
+    case MachineState::ClosingDoor: return "CLOSING_DOOR";
+    case MachineState::Classifying: return "CLASSIFYING";
+    case MachineState::RotatingChute: return "ROTATING_CHUTE";
+    case MachineState::TiltingPlatform: return "TILTING_PLATFORM";
+    case MachineState::VerifyingDrop: return "VERIFYING_DROP";
+    case MachineState::DepositPending: return "DEPOSIT_PENDING";
+    case MachineState::Fault: return "FAULT";
+    }
+    return "UNKNOWN";
+}
+
+void debugLog(const char *message)
+{
+    Serial.printf("[%10lu] %s\n", static_cast<unsigned long>(millis()), message);
 }
 
 bool makeTimestamp(char *output, size_t outputSize)
@@ -195,6 +230,7 @@ int fillPercentage(const Compartment &compartment)
 }
 
 void showMessage(const char *first, const char *second);
+void processAiLine(const char *line);
 
 bool appendByte(uint8_t *buffer, size_t capacity, size_t &length, uint8_t value)
 {
@@ -311,6 +347,11 @@ bool sendMqttPublish(const char *topic, const char *payload, uint8_t qos = 1)
 void setState(MachineState next)
 {
     if (state == next) return;
+    Serial.printf(
+        "[%10lu] [STATE] %s -> %s\n",
+        static_cast<unsigned long>(millis()),
+        stateLabel(state),
+        stateLabel(next));
     state = next;
     stateStartedMs = millis();
     lastHeartbeatMs = stateStartedMs - kHeartbeatIntervalMs;
@@ -331,7 +372,10 @@ void setState(MachineState next)
 const char *stateName()
 {
     if (WiFi.status() != WL_CONNECTED || !mqttConnected) return "OFFLINE";
-    if (state == MachineState::Fault || !SMARTBIN_ENABLE_ACTUATORS) return "GANGGUAN";
+    if (state == MachineState::Fault ||
+        (!SMARTBIN_ENABLE_ACTUATORS && !SMARTBIN_SIMULATION_MODE)) {
+        return "GANGGUAN";
+    }
     switch (state) {
     case MachineState::Idle: return "IDLE";
     case MachineState::AcceptingWaste:
@@ -364,8 +408,14 @@ void publishStatus()
     document["card_reader_online"] = cardReaderOnline;
     document["uptime_s"] = millis() / 1000;
     document["actuators_enabled"] = SMARTBIN_ENABLE_ACTUATORS;
+    document["simulation_mode"] = SMARTBIN_SIMULATION_MODE;
+    document["loadcell_mock"] = SMARTBIN_MOCK_LOADCELL;
+    document["proximity_mock"] = SMARTBIN_MOCK_PROXIMITY;
+    document["ai_mock"] = SMARTBIN_MOCK_AI;
     document["scale_calibrated"] = SMARTBIN_HX711_CALIBRATION_CONFIGURED;
-    if (!SMARTBIN_ENABLE_ACTUATORS) document["fault_code"] = "ACTUATORS_DISABLED";
+    if (!SMARTBIN_ENABLE_ACTUATORS && !SMARTBIN_SIMULATION_MODE) {
+        document["fault_code"] = "ACTUATORS_DISABLED";
+    }
     else if (faultCode[0] != '\0') document["fault_code"] = faultCode;
     JsonObject fills = document["compartments"].to<JsonObject>();
     fills["organik_fill_pct"] = fillPercentage(compartments[0]);
@@ -377,7 +427,12 @@ void publishStatus()
     distances["residu"] = compartments[2].distanceCm;
     String payload;
     serializeJson(document, payload);
-    if (sendMqttPublish(kStatusTopic, payload.c_str())) lastHeartbeatMs = millis();
+    if (sendMqttPublish(kStatusTopic, payload.c_str())) {
+        lastHeartbeatMs = millis();
+        debugLog("[MQTT] ESP1 heartbeat terkirim.");
+    } else {
+        debugLog("[MQTT] Gagal mengirim heartbeat ESP1.");
+    }
 }
 
 void publishSensor()
@@ -398,7 +453,11 @@ void publishSensor()
     distances["residu"] = compartments[2].distanceCm;
     String payload;
     serializeJson(document, payload);
-    sendMqttPublish(kSensorTopic, payload.c_str());
+    if (sendMqttPublish(kSensorTopic, payload.c_str())) {
+        debugLog("[MQTT] Telemetri sensor ESP1 terkirim.");
+    } else {
+        debugLog("[MQTT] Gagal mengirim telemetri sensor ESP1.");
+    }
 }
 
 void showMessage(const char *first, const char *second)
@@ -412,6 +471,10 @@ void showMessage(const char *first, const char *second)
 
 void setFault(const char *code)
 {
+    Serial.printf(
+        "[%10lu] [FAULT] %s\n",
+        static_cast<unsigned long>(millis()),
+        code);
     strlcpy(faultCode, code, sizeof(faultCode));
     setState(MachineState::Fault);
     showMessage("Gangguan mesin", faultCode);
@@ -427,7 +490,20 @@ int readDistanceCm(int trigPin, int echoPin)
     const unsigned long duration = pulseIn(echoPin, HIGH, 25000);
     if (duration == 0) return 0;
     const int distance = static_cast<int>(duration / 58);
-    return distance > 0 && distance < 450 ? distance : 0;
+    return distance > 0 && distance <= SMARTBIN_HCSR04_MAX_VALID_CM
+        ? distance
+        : 0;
+}
+
+void updateCompartmentDistances()
+{
+    const size_t count = sizeof(compartments) / sizeof(compartments[0]);
+    for (size_t index = 0; index < count; ++index) {
+        compartments[index].distanceCm = readDistanceCm(
+            compartments[index].trigPin,
+            compartments[index].echoPin);
+        if (index + 1 < count) delay(kUltrasonicQuietTimeMs);
+    }
 }
 
 void updateSensors()
@@ -435,13 +511,46 @@ void updateSensors()
     const uint32_t now = millis();
     if (elapsed(now, lastSensorMs, kSensorIntervalMs)) {
         lastSensorMs = now;
-        compartments[0].distanceCm = readDistanceCm(kOrganicTrigPin, kOrganicEchoPin);
-        compartments[1].distanceCm = readDistanceCm(kInorganicTrigPin, kInorganicEchoPin);
-        compartments[2].distanceCm = readDistanceCm(kResiduTrigPin, kResiduEchoPin);
-        metalDetected = digitalRead(kMetalSensorPin) == LOW;
-        doorClosed = digitalRead(kDoorLimitPin) == LOW;
-        scaleReady = loadCell.is_ready() && SMARTBIN_HX711_CALIBRATION_CONFIGURED;
-        if (scaleReady) weightG = loadCell.get_units(3);
+        updateCompartmentDistances();
+        metalDetected = SMARTBIN_MOCK_PROXIMITY
+            ? false
+            : digitalRead(kMetalSensorPin) == LOW;
+        doorClosed = SMARTBIN_MOCK_DOOR_LIMIT
+            ? (!doorOpenCommanded &&
+               elapsed(now, doorCommandMs, SMARTBIN_MOCK_DOOR_MOVE_MS))
+            : digitalRead(kDoorLimitPin) == LOW;
+        if (SMARTBIN_MOCK_LOADCELL) {
+            scaleReady = true;
+            if (state == MachineState::AcceptingWaste && mockWasteRequested &&
+                elapsed(now, stateStartedMs, SMARTBIN_MOCK_INSERT_DELAY_MS)) {
+                weightG = SMARTBIN_MOCK_WEIGHT_G;
+            } else if (state == MachineState::ClosingDoor ||
+                       state == MachineState::Classifying ||
+                       state == MachineState::RotatingChute ||
+                       state == MachineState::TiltingPlatform ||
+                       (state == MachineState::VerifyingDrop &&
+                        !elapsed(now, stateStartedMs, SMARTBIN_MOCK_DROP_DELAY_MS))) {
+                weightG = SMARTBIN_MOCK_WEIGHT_G;
+            } else {
+                weightG = 0;
+            }
+        } else {
+            scaleReady = loadCell.is_ready() && SMARTBIN_HX711_CALIBRATION_CONFIGURED;
+            if (scaleReady) weightG = loadCell.get_units(3);
+        }
+        Serial.printf(
+            "[%10lu] [SENSOR] HC-SR04 cm org=%d anorg=%d residu=%d; "
+            "pintu=%s; proximity=%s; loadcell=%s %.1f g\n",
+            static_cast<unsigned long>(now),
+            compartments[0].distanceCm,
+            compartments[1].distanceCm,
+            compartments[2].distanceCm,
+            doorClosed ? "TUTUP" : "TERBUKA",
+            SMARTBIN_MOCK_PROXIMITY
+                ? "MOCK"
+                : (metalDetected ? "AKTIF" : "TIDAK_AKTIF"),
+            SMARTBIN_MOCK_LOADCELL ? "MOCK" : (scaleReady ? "AKTIF" : "TIDAK_SIAP"),
+            weightG);
     }
     if (mqttConnected && elapsed(now, lastSensorPublishMs, kSensorPublishIntervalMs)) {
         publishSensor();
@@ -451,13 +560,23 @@ void updateSensors()
 
 void sendAiCommand(const char *command)
 {
+    if (SMARTBIN_MOCK_AI) {
+        Serial.printf("[SIM] AI command: %s\n", command);
+        return;
+    }
     Serial.println(command);
 }
 
 void requestAiPing()
 {
-    sendAiCommand("PING");
     lastAiPingMs = millis();
+    if (SMARTBIN_MOCK_AI) {
+        aiOnline = true;
+        debugLog("[SIM] AI ping dijawab mock.");
+        processAiLine("{\"ev\":\"pong\",\"cam\":true,\"conf\":0.6}");
+        return;
+    }
+    sendAiCommand("PING");
 }
 
 void processAiLine(const char *line)
@@ -472,25 +591,37 @@ void processAiLine(const char *line)
                 setFault("AI_OFFLINE");
                 return;
             }
-            if (!SMARTBIN_ENABLE_ACTUATORS) return;
+            if (!SMARTBIN_ENABLE_ACTUATORS && !SMARTBIN_SIMULATION_MODE) return;
             for (const Compartment &compartment : compartments) {
+                if (SMARTBIN_SKIP_FULL_CHECK) break;
                 if (compartment.distanceCm <= 0 ||
                     compartment.distanceCm <= SMARTBIN_FULL_CM) {
                     setFault("SEKAT_PENUH_ATAU_SENSOR");
                     return;
                 }
             }
-            loadCell.tare();
-            doorServo.write(SMARTBIN_DOOR_OPEN_DEG);
+            if (!SMARTBIN_MOCK_LOADCELL) loadCell.tare();
+            if (SMARTBIN_ENABLE_ACTUATORS) {
+                doorServo.write(SMARTBIN_DOOR_OPEN_DEG);
+            }
+            doorOpenCommanded = true;
+            doorCommandMs = millis();
             setState(MachineState::AcceptingWaste);
-            showMessage("Silakan setor", "Ambil sampah");
+            mockWasteRequested = SMARTBIN_MOCK_LOADCELL && SMARTBIN_MOCK_AUTO_WASTE;
+            showMessage(
+                SMARTBIN_MOCK_LOADCELL && !SMARTBIN_MOCK_AUTO_WASTE
+                    ? "Ketik SIM_WASTE" : "Silakan setor",
+                SMARTBIN_MOCK_LOADCELL && !SMARTBIN_MOCK_AUTO_WASTE
+                    ? "Serial Monitor" : "Masukkan sampah");
             return;
         }
     }
     if (strcmp(event, "result") == 0 && state == MachineState::Classifying) {
         const char *klass = document["kelas"] | "residu";
         const char *reason = document["reason"] | "";
+        const char *label = document["item_label"] | "";
         classificationConfidence = document["confidence"] | 0.0f;
+        strlcpy(itemLabel, label, sizeof(itemLabel));
         if (strcmp(reason, "ok") != 0 ||
             classificationConfidence < kMinimumAiConfidence ||
             (strcmp(klass, "organik") != 0 &&
@@ -507,6 +638,13 @@ void processAiLine(const char *line)
             strlcpy(wasteType, "RESIDU", sizeof(wasteType));
         }
         classificationReceived = true;
+        Serial.printf(
+            "[%10lu] [AI] Klasifikasi=%s confidence=%.2f label=%s%s\n",
+            static_cast<unsigned long>(millis()),
+            wasteType,
+            classificationConfidence,
+            itemLabel,
+            SMARTBIN_MOCK_AI ? " (mock)" : "");
     }
 }
 
@@ -519,7 +657,25 @@ void readAiSerial()
         if (value == '\r') continue;
         if (value == '\n') {
             line[length] = '\0';
-            processAiLine(line);
+            if (SMARTBIN_MOCK_LOADCELL &&
+                strcmp(line, "SIM_WASTE") == 0) {
+                if (state == MachineState::AcceptingWaste) {
+                    mockWasteRequested = true;
+                    char weightText[17];
+                    snprintf(
+                        weightText, sizeof(weightText), "%d g",
+                        SMARTBIN_MOCK_WEIGHT_G);
+                    Serial.printf(
+                        "[SIM] Beban mock %d g akan diterapkan.\n",
+                        SMARTBIN_MOCK_WEIGHT_G);
+                    showMessage("Berat simulasi", weightText);
+                } else {
+                    Serial.println(
+                        "[SIM] SIM_WASTE hanya berlaku setelah kartu valid.");
+                }
+            } else {
+                processAiLine(line);
+            }
             length = 0;
         } else if (length + 1 < sizeof(line)) {
             line[length++] = value;
@@ -533,22 +689,46 @@ void clearCard()
 {
     memset(uidHash, 0, sizeof(uidHash));
     cardPresent = false;
-    if (state != MachineState::Fault && SMARTBIN_ENABLE_ACTUATORS) {
+    if (state != MachineState::Fault &&
+        (SMARTBIN_ENABLE_ACTUATORS || SMARTBIN_SIMULATION_MODE)) {
         setState(MachineState::Idle);
-        showMessage("SmartBIN siap", "Tempelkan kartu");
+        showMessage(
+            SMARTBIN_SIMULATION_MODE ? "MODE SIMULASI" : "SmartBIN siap",
+            "Tempelkan kartu");
     }
 }
 
-void handleAuthReply(const char *payload)
+void handleCardRemoved()
 {
-    JsonDocument reply;
-    if (deserializeJson(reply, payload) != DeserializationError::Ok) return;
-    if (!cardPresent || state != MachineState::AuthPending) return;
-    if (!(reply["found"] | false)) {
+    cardPresent = false;
+    if (state == MachineState::AuthPending) {
+        memset(uidHash, 0, sizeof(uidHash));
+        if (SMARTBIN_ENABLE_ACTUATORS || SMARTBIN_SIMULATION_MODE) {
+            setState(MachineState::Idle);
+            showMessage(
+                SMARTBIN_SIMULATION_MODE ? "MODE SIMULASI" : "SmartBIN siap",
+                "Tempelkan kartu");
+        }
+    } else if (state == MachineState::Idle ||
+               state == MachineState::SafeLock ||
+               state == MachineState::Fault) {
+        memset(uidHash, 0, sizeof(uidHash));
+    }
+}
+
+void handleCardAuthResult(bool found)
+{
+    if (!cardPresent || state != MachineState::AuthPending) {
+        debugLog("[ESP2] Hasil auth diabaikan: kartu/status sudah berubah.");
+        return;
+    }
+    if (!found) {
+        debugLog("[AUTH] Kartu tidak terdaftar di backend.");
         setFault("KARTU_TIDAK_TERDAFTAR");
         return;
     }
-    if (!SMARTBIN_ENABLE_ACTUATORS) {
+    debugLog("[AUTH] Kartu terautentikasi oleh backend.");
+    if (!SMARTBIN_ENABLE_ACTUATORS && !SMARTBIN_SIMULATION_MODE) {
         setState(MachineState::SafeLock);
         showMessage("Aktuator nonaktif", "Uji sebelum pakai");
         return;
@@ -560,22 +740,51 @@ void handleAuthReply(const char *payload)
 
 void handleBMessage(char *line)
 {
-    if (strncmp(line, "CARD_IN ", 8) == 0) {
+    if (strncmp(line, "E2 ", 3) == 0) {
+        Serial.printf(
+            "[%10lu] [ESP2] %s\n",
+            static_cast<unsigned long>(millis()),
+            line + 3);
+    } else if (strncmp(line, "CARD_IN ", 8) == 0) {
         const char *hash = line + 8;
-        if (strlen(hash) != 64) return;
+        if (strlen(hash) != 64) {
+            Serial.printf(
+                "[%10lu] [ESP2] CARD_IN rusak: panjang hash=%u, diharapkan 64.\n",
+                static_cast<unsigned long>(millis()),
+                static_cast<unsigned>(strlen(hash)));
+            return;
+        }
         strlcpy(uidHash, hash, sizeof(uidHash));
         cardPresent = true;
+        debugLog("[ESP2] CARD_IN diterima melalui UART; UID/hash tidak dicetak.");
         setState(MachineState::AuthPending);
         stateStartedMs = millis();
         showMessage("Memeriksa kartu", "Mohon tunggu");
     } else if (strcmp(line, "CARD_OUT") == 0) {
-        clearCard();
-    } else if (strcmp(line, "NET online") == 0) {
+        debugLog("[ESP2] CARD_OUT diterima melalui UART.");
+        handleCardRemoved();
+    } else if (strcmp(line, "NET 1") == 0 ||
+               strcmp(line, "NET online") == 0) {
         cardReaderOnline = true;
-    } else if (strcmp(line, "NET offline") == 0) {
+        debugLog("[ESP2] Status koneksi MQTT/Wi-Fi online.");
+    } else if (strcmp(line, "NET 0") == 0 ||
+               strcmp(line, "NET offline") == 0) {
         cardReaderOnline = false;
-    } else if (strncmp(line, "MQTT_MSG smartbin/esp2/command/auth ", 36) == 0) {
-        handleAuthReply(line + 36);
+        debugLog("[ESP2] Status koneksi MQTT/Wi-Fi offline.");
+    } else if (strcmp(line, "CARD_AUTH 1") == 0) {
+        debugLog("[ESP2] Hasil autentikasi: terdaftar.");
+        handleCardAuthResult(true);
+    } else if (strcmp(line, "CARD_AUTH 0") == 0) {
+        debugLog("[ESP2] Hasil autentikasi: tidak terdaftar.");
+        handleCardAuthResult(false);
+    } else if (line[0] != '\0') {
+        const unsigned char firstByte = static_cast<unsigned char>(line[0]);
+        Serial.printf(
+            "[%10lu] [UART] Baris tidak dikenal: panjang=%u byte-awal=0x%02X "
+            "(isi disembunyikan).\n",
+            static_cast<unsigned long>(millis()),
+            static_cast<unsigned>(strlen(line)),
+            firstByte);
     }
 }
 
@@ -585,13 +794,19 @@ void readEsp2Uart()
         const char value = static_cast<char>(Serial2.read());
         if (value == '\r') continue;
         if (value == '\n') {
-            uartLine[uartLineLength] = '\0';
-            if (uartLineLength > 0) handleBMessage(uartLine);
+            if (uartLineOverflow) {
+                debugLog("[UART] Baris ESP2 terlalu panjang; dibuang.");
+            } else {
+                uartLine[uartLineLength] = '\0';
+                if (uartLineLength > 0) handleBMessage(uartLine);
+            }
             uartLineLength = 0;
+            uartLineOverflow = false;
         } else if (uartLineLength + 1 < sizeof(uartLine)) {
-            uartLine[uartLineLength++] = value;
+            if (!uartLineOverflow) uartLine[uartLineLength++] = value;
         } else {
             uartLineLength = 0;
+            uartLineOverflow = true;
         }
     }
 }
@@ -604,7 +819,8 @@ void processControlCommand(const char *payload)
     if (strcmp(name, "ping") == 0) {
         publishStatus();
     } else if (strcmp(name, "reset_gangguan") == 0) {
-        if (SMARTBIN_ENABLE_ACTUATORS && state == MachineState::Fault &&
+        if ((SMARTBIN_ENABLE_ACTUATORS || SMARTBIN_SIMULATION_MODE) &&
+            state == MachineState::Fault &&
             doorClosed && scaleReady && weightG <= kZeroWeightG) {
             faultCode[0] = '\0';
             setState(MachineState::Idle);
@@ -619,11 +835,23 @@ void processControlCommand(const char *payload)
 void processDepositReply(const char *payload)
 {
     JsonDocument reply;
-    if (deserializeJson(reply, payload) != DeserializationError::Ok) return;
+    if (deserializeJson(reply, payload) != DeserializationError::Ok) {
+        debugLog("[MQTT] Balasan setoran bukan JSON valid.");
+        return;
+    }
     const char *replyTransactionId = reply["transaction_id"] | "";
-    if (!pendingDeposit || strcmp(replyTransactionId, transactionId) != 0) return;
+    if (!pendingDeposit || strcmp(replyTransactionId, transactionId) != 0) {
+        debugLog("[MQTT] Balasan setoran tidak cocok dengan transaksi aktif.");
+        return;
+    }
     depositReplyReceived = true;
     pendingDeposit = false;
+    Serial.printf(
+        "[%10lu] [DEPOSIT] Backend menerima transaksi; poin=%d status=%s duplikat=%s\n",
+        static_cast<unsigned long>(millis()),
+        reply["points"] | 0,
+        reply["status"] | "unknown",
+        (reply["duplicate"] | false) ? "ya" : "tidak");
     char result[17];
     snprintf(result, sizeof(result), "%d poin", reply["points"] | 0);
     showMessage("Setoran tercatat", result);
@@ -708,6 +936,7 @@ void processMqttPackets(const uint8_t *data, size_t dataLength)
             mqttConnected = true;
             lastMqttPacketMs = millis();
             mqttPingPending = false;
+            debugLog("[MQTT] ESP1 tersambung ke broker.");
             sendMqttSubscribe(kDepositReplyTopic);
             sendMqttSubscribe(kControlTopic);
             publishStatus();
@@ -755,12 +984,20 @@ void webSocketEvent(WStype_t type, uint8_t *payload, size_t length)
         websocketConnected = true;
         mqttConnected = false;
         mqttPingPending = false;
-        if (!sendMqttConnect()) webSocket.disconnect();
+        debugLog("[WSS] TLS/WebSocket ESP1 tersambung; kirim MQTT CONNECT.");
+        if (!sendMqttConnect()) {
+            debugLog("[MQTT] Gagal mengirim CONNECT ESP1.");
+            webSocket.disconnect();
+        }
         break;
     case WStype_DISCONNECTED:
         websocketConnected = false;
         mqttConnected = false;
         mqttPingPending = false;
+        debugLog("[WSS] ESP1 terputus; menunggu reconnect.");
+        break;
+    case WStype_ERROR:
+        debugLog("[WSS] Error koneksi TLS/WebSocket ESP1.");
         break;
     case WStype_BIN:
         processMqttPackets(payload, length);
@@ -802,9 +1039,21 @@ void connectWifi()
 {
     WiFi.mode(WIFI_STA);
     WiFi.setAutoReconnect(true);
+    debugLog("[WiFi] Memulai koneksi ESP1...");
     WiFi.begin(SMARTBIN_WIFI_SSID, SMARTBIN_WIFI_PASSWORD);
     const uint32_t started = millis();
-    while (WiFi.status() != WL_CONNECTED && !elapsed(millis(), started, 30000)) delay(250);
+    debugLog("[WiFi] Menghubungkan ESP1...");
+    while (WiFi.status() != WL_CONNECTED && !elapsed(millis(), started, 30000)) {
+        delay(250);
+    }
+    if (WiFi.status() == WL_CONNECTED) {
+        Serial.printf(
+            "[%10lu] [WiFi] ESP1 online, IP %s\n",
+            static_cast<unsigned long>(millis()),
+            WiFi.localIP().toString().c_str());
+    } else {
+        debugLog("[WiFi] ESP1 belum tersambung; reconnect aktif.");
+    }
 }
 
 void synchronizeClock()
@@ -812,6 +1061,9 @@ void synchronizeClock()
     configTime(0, 0, "pool.ntp.org", "time.nist.gov");
     const uint32_t started = millis();
     while (time(nullptr) < 1700000000 && !elapsed(millis(), started, 30000)) delay(250);
+    debugLog(time(nullptr) >= 1700000000
+        ? "[NTP] Waktu tersinkron."
+        : "[NTP] Waktu belum tersinkron.");
 }
 
 void startSecureWebSocket()
@@ -820,6 +1072,7 @@ void startSecureWebSocket()
     webSocket.setReconnectInterval(5000);
     webSocket.enableHeartbeat(15000, 3000, 2);
     webSocket.beginSslWithCA(kBrokerHost, kBrokerPort, kBrokerPath, kBrokerRootCa, "mqtt");
+    debugLog("[WSS] Memulai koneksi TLS ESP1.");
 }
 
 void initializeServos()
@@ -831,8 +1084,10 @@ void initializeServos()
     doorServo.write(SMARTBIN_DOOR_CLOSED_DEG);
     platformServo.write(SMARTBIN_PLATFORM_FLAT_DEG);
     chuteServo.write(SMARTBIN_CHUTE_RESIDU_DEG);
-    setState(MachineState::Idle);
 #endif
+    if (SMARTBIN_ENABLE_ACTUATORS || SMARTBIN_SIMULATION_MODE) {
+        setState(MachineState::Idle);
+    }
 }
 
 void startDeposit()
@@ -840,12 +1095,16 @@ void startDeposit()
     pendingDeposit = true;
     depositReplyReceived = false;
     lastDepositPublishMs = millis() - kDepositRetryIntervalMs;
+    Serial.printf(
+        "[%10lu] [DEPOSIT] Mulai transaksi type=%s weight=%d g\n",
+        static_cast<unsigned long>(millis()),
+        wasteType,
+        static_cast<int>(lroundf(measuredDepositWeightG)));
     setState(MachineState::DepositPending);
 }
 
 void processMachine()
 {
-    if (!SMARTBIN_ENABLE_ACTUATORS) return;
     const uint32_t now = millis();
     switch (state) {
     case MachineState::AuthPending:
@@ -857,7 +1116,11 @@ void processMachine()
     case MachineState::AcceptingWaste:
         if (scaleReady && weightG >= kMinimumWeightG) {
             measuredDepositWeightG = weightG;
-            doorServo.write(SMARTBIN_DOOR_CLOSED_DEG);
+            if (SMARTBIN_ENABLE_ACTUATORS) {
+                doorServo.write(SMARTBIN_DOOR_CLOSED_DEG);
+            }
+            doorOpenCommanded = false;
+            doorCommandMs = millis();
             setState(MachineState::ClosingDoor);
             showMessage("Sampah diterima", "Menutup pintu");
         } else if (elapsed(now, stateStartedMs, kWasteTimeoutMs)) {
@@ -880,12 +1143,25 @@ void processMachine()
         }
         break;
     case MachineState::Classifying:
+        if (SMARTBIN_MOCK_AI && !classificationReceived &&
+            elapsed(now, stateStartedMs, SMARTBIN_MOCK_AI_DELAY_MS)) {
+            char mockResult[160];
+            snprintf(
+                mockResult, sizeof(mockResult),
+                "{\"ev\":\"result\",\"kelas\":\"%s\",\"confidence\":%.2f,"
+                "\"reason\":\"ok\",\"item_label\":\"%s\"}",
+                SMARTBIN_MOCK_WASTE_CLASS,
+                static_cast<double>(SMARTBIN_MOCK_CONFIDENCE),
+                SMARTBIN_MOCK_ITEM_LABEL);
+            processAiLine(mockResult);
+            Serial.println("[SIM] AI klasifikasi mock diterapkan.");
+        }
         if (classificationReceived) {
             if (metalDetected || measuredDepositWeightG > kMaximumWeightG) {
                 strlcpy(wasteType, "RESIDU", sizeof(wasteType));
             }
             setState(MachineState::RotatingChute);
-        } else if (elapsed(now, stateStartedMs, kAiTimeoutMs)) {
+        } else if (elapsed(now, stateStartedMs, kClassifyTimeoutMs)) {
             strlcpy(wasteType, "RESIDU", sizeof(wasteType));
             setState(MachineState::RotatingChute);
         }
@@ -902,9 +1178,11 @@ void processMachine()
         break;
     case MachineState::VerifyingDrop:
         if (scaleReady && weightG <= kZeroWeightG) {
-            chuteServo.write(SMARTBIN_CHUTE_RESIDU_DEG);
+            if (SMARTBIN_ENABLE_ACTUATORS) {
+                chuteServo.write(SMARTBIN_CHUTE_RESIDU_DEG);
+            }
             startDeposit();
-        } else if (elapsed(now, stateStartedMs, kPlatformTiltMs)) {
+        } else if (elapsed(now, stateStartedMs, kDropVerifyMs)) {
             setFault("SAMPAH_TIDAK_TURUN");
         }
         break;
@@ -927,9 +1205,18 @@ void processMachine()
                 String payload;
                 serializeJson(document, payload);
                 if (!sendMqttPublish(kDepositTopic, payload.c_str())) {
+                    debugLog("[DEPOSIT] Publish MQTT gagal; retry 5 detik.");
                     showMessage("Setoran tertunda", "Mengulang MQTT");
+                } else {
+                    Serial.printf(
+                        "[%10lu] [DEPOSIT] Payload transaksi dikirim ke broker; "
+                        "type=%s berat=%d g\n",
+                        static_cast<unsigned long>(millis()),
+                        wasteType,
+                        static_cast<int>(lroundf(measuredDepositWeightG)));
                 }
             } else {
+                debugLog("[DEPOSIT] Belum bisa publish: waktu NTP belum siap.");
                 showMessage("Setoran tertunda", "NTP belum sync");
             }
         }
@@ -945,7 +1232,8 @@ void updateButtonAndIndicators()
     if (pressed) {
         if (buttonPressedMs == 0) buttonPressedMs = millis();
         if (state == MachineState::Fault && elapsed(millis(), buttonPressedMs, 3000) &&
-            SMARTBIN_ENABLE_ACTUATORS && doorClosed && scaleReady &&
+            (SMARTBIN_ENABLE_ACTUATORS || SMARTBIN_SIMULATION_MODE) &&
+            doorClosed && scaleReady &&
             weightG <= kZeroWeightG) {
             faultCode[0] = '\0';
             setState(MachineState::Idle);
@@ -983,15 +1271,45 @@ void setupPins()
     digitalWrite(kStripMosfetPin, LOW);
 }
 
+void scanI2cBus()
+{
+    bool configuredAddressFound = false;
+    Serial.println("[I2C] Memindai alamat...");
+    for (uint8_t address = 1; address < 127; ++address) {
+        Wire.beginTransmission(address);
+        if (Wire.endTransmission() == 0) {
+            Serial.printf("[I2C] Perangkat ditemukan: 0x%02X\n", address);
+            if (address == SMARTBIN_LCD_I2C_ADDRESS) {
+                configuredAddressFound = true;
+            }
+        }
+    }
+    if (!configuredAddressFound) {
+        Serial.printf(
+            "[LCD] Alamat 0x%02X tidak ditemukan. Coba 0x27/0x3F dan cek SDA/SCL.\n",
+            SMARTBIN_LCD_I2C_ADDRESS);
+    }
+}
+
 }  // namespace
 
 void setup()
 {
     Serial.begin(115200);
+    Serial2.setRxBufferSize(512);
     Serial2.begin(115200, SERIAL_8N1, kUartRxPin, kUartTxPin);
+    debugLog("[BOOT] SmartBIN ESP32-A mulai; Serial Monitor 115200 baud.");
+    Serial.printf(
+        "[%10lu] [UART] ESP2 RX GPIO%d/TX GPIO%d, 115200 baud.\n",
+        static_cast<unsigned long>(millis()),
+        kUartRxPin,
+        kUartTxPin);
     Wire.begin(kI2cSdaPin, kI2cSclPin);
+    scanI2cBus();
     lcd.init();
     lcd.backlight();
+    showMessage("LCD terdeteksi?", "Cek kontras/I2C");
+    delay(1000);
     setupPins();
     loadCell.begin(kLoadCellDataPin, kLoadCellClockPin);
 #if SMARTBIN_HX711_CALIBRATION_CONFIGURED
@@ -999,8 +1317,19 @@ void setup()
     loadCell.tare();
 #endif
     initializeServos();
-    if (SMARTBIN_ENABLE_ACTUATORS) showMessage("SmartBIN siap", "Tempelkan kartu");
-    else showMessage("SmartBIN ESP1", "Safe lock");
+    if (SMARTBIN_SIMULATION_MODE) {
+        showMessage("MODE SIMULASI", "Tempelkan kartu");
+        Serial.printf(
+            "[SIM] Mock aktif -> load cell:%s proximity:%s AI:%s limit pintu:%s\n",
+            SMARTBIN_MOCK_LOADCELL ? "ya" : "tidak",
+            SMARTBIN_MOCK_PROXIMITY ? "ya" : "tidak",
+            SMARTBIN_MOCK_AI ? "ya" : "tidak",
+            SMARTBIN_MOCK_DOOR_LIMIT ? "ya" : "tidak");
+    } else if (SMARTBIN_ENABLE_ACTUATORS) {
+        showMessage("SmartBIN siap", "Tempelkan kartu");
+    } else {
+        showMessage("SmartBIN ESP1", "Safe lock");
+    }
     connectWifi();
     if (WiFi.status() == WL_CONNECTED) synchronizeClock();
     startSecureWebSocket();

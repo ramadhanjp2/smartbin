@@ -1,6 +1,7 @@
 #include <Arduino.h>
 #include <ArduinoJson.h>
 #include <Adafruit_PN532.h>
+#include <stdarg.h>
 #include <WebSocketsClient.h>
 #include <Wire.h>
 #include <WiFi.h>
@@ -18,6 +19,23 @@
 
 #if WEBSOCKETS_VERSION_MAJOR < 2
 #error "Gunakan library WebSockets versi 2 atau lebih baru."
+#endif
+
+// Mode kartu simulasi (sementara, saat PN532 rusak/belum terpasang).
+// Set di secrets.h:
+//   #define SMARTBIN_MOCK_CARD 1
+//   #define SMARTBIN_MOCK_CARD_UID_HEX "04A1B2C3"   // UID kartu yang SUDAH terdaftar
+// Saat slot LOW, ESP2 menganggap kartu itu terbaca. UID tetap di-HMAC seperti biasa.
+#ifndef SMARTBIN_MOCK_CARD
+#define SMARTBIN_MOCK_CARD 0
+#endif
+#ifndef SMARTBIN_MOCK_CARD_UID_HEX
+#define SMARTBIN_MOCK_CARD_UID_HEX ""
+#endif
+// Alternatif: langsung pakai uid_hash 64 hex yang sudah ada di backend.
+//   #define SMARTBIN_MOCK_CARD_HASH "<64 karakter hex>"
+#ifndef SMARTBIN_MOCK_CARD_HASH
+#define SMARTBIN_MOCK_CARD_HASH ""
 #endif
 
 namespace {
@@ -53,6 +71,8 @@ Adafruit_PN532 pn532(kPn532IrqUnusedPin, kPn532ResetUnusedPin, &Wire);
 bool websocketConnected = false;
 bool mqttConnected = false;
 bool pn532Online = false;
+uint32_t pn532Version = 0;
+uint32_t lastPn532RetryMs = 0;
 bool cardSlotPresent = false;
 bool candidateSlotPresent = false;
 bool candidateSlotInitialized = false;
@@ -72,6 +92,30 @@ uint16_t nextPacketId = 1;
 uint8_t webSocketPacket[kWebSocketPacketCapacity] = {};
 size_t webSocketPacketLength = 0;
 bool collectingWebSocketFragments = false;
+uint32_t lastSlotWaitLogMs = 0;
+
+void debugLog(const char *message)
+{
+    if (message == nullptr) return;
+    Serial.println(message);
+}
+
+void debugLogf(const char *format, ...)
+{
+    char message[192];
+    va_list args;
+    va_start(args, format);
+    vsnprintf(message, sizeof(message), format, args);
+    va_end(args);
+    debugLog(message);
+}
+
+void sendEsp1Event(const char *event)
+{
+    if (event != nullptr) {
+        Serial2.printf("E2 %s\n", event);
+    }
+}
 
 bool elapsed(uint32_t now, uint32_t then, uint32_t interval)
 {
@@ -255,7 +299,7 @@ bool sendMqttConnect()
         !appendMqttString(body, sizeof(body), bodyLength, willMessage) ||
         !appendMqttString(body, sizeof(body), bodyLength, SMARTBIN_MQTT_USERNAME) ||
         !appendMqttString(body, sizeof(body), bodyLength, SMARTBIN_MQTT_PASSWORD)) {
-        Serial.println("[MQTT] Gagal menyusun CONNECT.");
+        debugLog("[MQTT] Gagal menyusun CONNECT.");
         return false;
     }
     mqttConnected = false;
@@ -307,7 +351,7 @@ bool publishStatus()
 {
     char timestamp[25];
     if (!makeTimestamp(timestamp, sizeof(timestamp))) {
-        Serial.println("[STATUS] Waktu belum tersinkron; status belum dikirim.");
+        debugLog("[STATUS] Waktu belum tersinkron; status belum dikirim.");
         return false;
     }
 
@@ -325,14 +369,14 @@ bool publishStatus()
     if (!sendMqttPublish(kStatusTopic, payload.c_str())) {
         return false;
     }
-    Serial.println("[STATUS] Heartbeat terkirim.");
+    debugLog("[STATUS] Heartbeat terkirim.");
     lastHeartbeatMs = millis();
     return true;
 }
 
 void sendNetworkState(bool online)
 {
-    Serial2.printf("NET %s\n", online ? "online" : "offline");
+    Serial2.printf("NET %d\n", online ? 1 : 0);
 }
 
 bool sendMqttAuthRequest()
@@ -343,7 +387,8 @@ bool sendMqttAuthRequest()
     char timestamp[25];
     if (!makeUuid(pendingRequestId) ||
         !makeTimestamp(timestamp, sizeof(timestamp))) {
-        Serial.println("[AUTH] Gagal membuat ID atau timestamp.");
+        debugLog("[AUTH] Gagal membuat ID atau timestamp.");
+        sendEsp1Event("AUTH_CLOCK_ERR");
         return false;
     }
 
@@ -354,6 +399,7 @@ bool sendMqttAuthRequest()
     String payload;
     serializeJson(document, payload);
     if (!sendMqttPublish(kAuthTopic, payload.c_str())) {
+        debugLog("[AUTH] Publish gagal; akan dicoba ulang.");
         pendingRequestId[0] = '\0';
         return false;
     }
@@ -361,7 +407,8 @@ bool sendMqttAuthRequest()
     authSent = true;
     authRequestPending = true;
     authStartedMs = millis();
-    Serial.println("[AUTH] Permintaan validasi dikirim (UID tidak dicatat).");
+    debugLog("[AUTH] Permintaan validasi dikirim (UID tidak dicatat).");
+    sendEsp1Event("AUTH_SENT");
     return true;
 }
 
@@ -374,28 +421,25 @@ void sendMqttAck(uint8_t packetType, uint16_t packetId)
     sendMqttPacket(packetType, body, sizeof(body));
 }
 
-void forwardMqttMessageToEsp32A(const char *topic, const char *payload)
-{
-    Serial2.printf("MQTT_MSG %s %s\n", topic, payload);
-}
-
 bool handleAuthReply(const char *payload)
 {
     JsonDocument reply;
     if (deserializeJson(reply, payload) != DeserializationError::Ok) {
-        Serial.println("[AUTH] Balasan bukan JSON valid.");
+        debugLog("[AUTH] Balasan bukan JSON valid.");
         return false;
     }
     const char *requestId = reply["request_id"] | "";
     if (!authRequestPending || strcmp(requestId, pendingRequestId) != 0) {
-        Serial.println("[AUTH] Balasan tidak cocok dengan permintaan aktif.");
+        debugLog("[AUTH] Balasan tidak cocok dengan permintaan aktif.");
         return false;
     }
 
     authRequestPending = false;
     pendingRequestId[0] = '\0';
     const bool found = reply["found"] | false;
-    Serial.println(found ? "[AUTH] Kartu terdaftar." : "[AUTH] Kartu belum terdaftar.");
+    debugLog(found ? "[AUTH] Kartu terdaftar." : "[AUTH] Kartu belum terdaftar.");
+    Serial2.printf("CARD_AUTH %d\n", found ? 1 : 0);
+    sendEsp1Event(found ? "AUTH_FOUND" : "AUTH_NOT_FOUND");
     return true;
 }
 
@@ -451,7 +495,7 @@ void handleMqttPublish(
 {
     char topic[128];
     if (!readMqttString(packet, packetEnd, offset, topic, sizeof(topic))) {
-        Serial.println("[MQTT] PUBLISH dengan topic tidak valid.");
+        debugLog("[MQTT] PUBLISH dengan topic tidak valid.");
         return;
     }
 
@@ -464,14 +508,14 @@ void handleMqttPublish(
         packetId = (static_cast<uint16_t>(packet[offset]) << 8) | packet[offset + 1];
         offset += 2;
     } else if (qos > 1) {
-        Serial.println("[MQTT] QoS 2 tidak didukung; koneksi ditutup.");
+        debugLog("[MQTT] QoS 2 tidak didukung; koneksi ditutup.");
         webSocket.disconnect();
         return;
     }
 
     const size_t payloadLength = packetEnd - offset;
     if (payloadLength >= 1024) {
-        Serial.println("[MQTT] Payload melebihi batas ukuran.");
+        debugLog("[MQTT] Payload melebihi batas ukuran.");
         if (qos == 1) {
             sendMqttAck(0x40, packetId);
         }
@@ -481,8 +525,8 @@ void handleMqttPublish(
     memcpy(payload, packet + offset, payloadLength);
     payload[payloadLength] = '\0';
 
-    if (strcmp(topic, kAuthReplyTopic) == 0 && handleAuthReply(payload)) {
-        forwardMqttMessageToEsp32A(topic, payload);
+    if (strcmp(topic, kAuthReplyTopic) == 0) {
+        handleAuthReply(payload);
     }
     if (qos == 1) {
         sendMqttAck(0x40, packetId);
@@ -497,7 +541,7 @@ void processMqttPackets(const uint8_t *data, size_t dataLength)
         size_t remainingLength = 0;
         if (!decodeRemainingLength(data, dataLength, offset, remainingLength) ||
             remainingLength > dataLength - offset) {
-            Serial.println("[MQTT] Paket WebSocket bukan frame MQTT lengkap.");
+            debugLog("[MQTT] Paket WebSocket bukan frame MQTT lengkap.");
             return;
         }
         const size_t packetEnd = offset + remainingLength;
@@ -507,7 +551,8 @@ void processMqttPackets(const uint8_t *data, size_t dataLength)
         case 2:
             if (remainingLength != 2 || data[offset] != 0 ||
                 data[offset + 1] != 0) {
-                Serial.println("[MQTT] Broker menolak CONNECT.");
+                debugLog("[MQTT] Broker menolak CONNECT.");
+                sendEsp1Event("MQTT_REJECT");
                 mqttConnected = false;
                 webSocket.disconnect();
                 return;
@@ -517,7 +562,7 @@ void processMqttPackets(const uint8_t *data, size_t dataLength)
             mqttPingPending = false;
             sendNetworkState(true);
             sendMqttSubscribe(kAuthReplyTopic);
-            Serial.println("[MQTT] WSS/MQTT tersambung.");
+            debugLog("[MQTT] WSS/MQTT tersambung.");
             publishStatus();
             if (cardActive) {
                 sendMqttAuthRequest();
@@ -528,13 +573,13 @@ void processMqttPackets(const uint8_t *data, size_t dataLength)
             break;
         case 4:
             if (remainingLength != 2) {
-                Serial.println("[MQTT] PUBACK tidak valid.");
+                debugLog("[MQTT] PUBACK tidak valid.");
                 return;
             }
             break;
         case 9:
             if (remainingLength < 3) {
-                Serial.println("[MQTT] SUBACK tidak valid.");
+                debugLog("[MQTT] SUBACK tidak valid.");
                 return;
             }
             break;
@@ -555,7 +600,7 @@ void appendWebSocketFragment(const uint8_t *data, size_t length, bool finish)
     if (data == nullptr || length > sizeof(webSocketPacket) - webSocketPacketLength) {
         webSocketPacketLength = 0;
         collectingWebSocketFragments = false;
-        Serial.println("[WSS] Fragment melebihi kapasitas; diabaikan.");
+        debugLog("[WSS] Fragment melebihi kapasitas; diabaikan.");
         return;
     }
     memcpy(webSocketPacket + webSocketPacketLength, data, length);
@@ -574,9 +619,9 @@ void webSocketEvent(WStype_t type, uint8_t *payload, size_t length)
         websocketConnected = true;
         mqttConnected = false;
         mqttPingPending = false;
-        Serial.println("[WSS] TLS/WebSocket tersambung; mengirim MQTT CONNECT.");
+        debugLog("[WSS] TLS/WebSocket tersambung; mengirim MQTT CONNECT.");
         if (!sendMqttConnect()) {
-            Serial.println("[MQTT] Gagal mengirim CONNECT.");
+            debugLog("[MQTT] Gagal mengirim CONNECT.");
             webSocket.disconnect();
         }
         break;
@@ -588,7 +633,7 @@ void webSocketEvent(WStype_t type, uint8_t *payload, size_t length)
         authSent = false;
         pendingRequestId[0] = '\0';
         sendNetworkState(false);
-        Serial.println("[WSS] Terputus; akan mencoba menyambung ulang.");
+        debugLog("[WSS] Terputus; akan mencoba menyambung ulang.");
         break;
     case WStype_BIN:
         processMqttPackets(payload, length);
@@ -609,34 +654,92 @@ void webSocketEvent(WStype_t type, uint8_t *payload, size_t length)
         }
         break;
     case WStype_ERROR:
-        Serial.println("[WSS] Error koneksi.");
+        sendEsp1Event("WSS_ERROR");
+        debugLog("[WSS] Error koneksi.");
         break;
     default:
         break;
     }
 }
 
+// Salin uid_hash (64 hex) dari konfigurasi; huruf besar diubah ke kecil.
+bool readMockCardHash(char output[65])
+{
+    const char *hash = SMARTBIN_MOCK_CARD_HASH;
+    if (strlen(hash) != 64) return false;
+    for (size_t index = 0; index < 64; ++index) {
+        const char value = hash[index];
+        const bool isDigit = value >= '0' && value <= '9';
+        const bool isLower = value >= 'a' && value <= 'f';
+        const bool isUpper = value >= 'A' && value <= 'F';
+        if (!isDigit && !isLower && !isUpper) return false;
+        output[index] = isUpper ? static_cast<char>(value + 32) : value;
+    }
+    output[64] = '\0';
+    return true;
+}
+
+bool readMockCardUid(uint8_t *uid, uint8_t *uidLength)
+{
+    const char *hex = SMARTBIN_MOCK_CARD_UID_HEX;
+    const size_t length = strlen(hex);
+    if (length == 0 || length % 2 != 0 || length / 2 > 10) return false;
+    for (size_t index = 0; index < length / 2; ++index) {
+        char pair[3] = {hex[index * 2], hex[index * 2 + 1], '\0'};
+        char *end = nullptr;
+        const long value = strtol(pair, &end, 16);
+        if (end != pair + 2) return false;
+        uid[index] = static_cast<uint8_t>(value);
+    }
+    *uidLength = static_cast<uint8_t>(length / 2);
+    return true;
+}
+
 void pollCardReader()
 {
     static uint8_t uid[10];
     uint8_t uidLength = 0;
-    if (!cardSlotPresent || !pn532Online || cardActive) {
+    if (!cardSlotPresent || cardActive) {
         return;
     }
 
-    if (!pn532.readPassiveTargetID(PN532_MIFARE_ISO14443A, uid, &uidLength, 50)) {
-        return;
+    bool hashReady = false;
+    if (SMARTBIN_MOCK_CARD) {
+        static uint32_t lastMockAttemptMs = 0;
+        if (!elapsed(millis(), lastMockAttemptMs, 1000)) return;
+        lastMockAttemptMs = millis();
+        if (readMockCardHash(cardUidHash)) {
+            hashReady = true;
+        } else if (!readMockCardUid(uid, &uidLength)) {
+            debugLog(
+                "[SIM] Isi SMARTBIN_MOCK_CARD_HASH (64 hex) atau "
+                "SMARTBIN_MOCK_CARD_UID_HEX di secrets.h.");
+            return;
+        }
+        debugLog("[SIM] Kartu simulasi dipakai (PN532 dilewati).");
+    } else {
+        if (!pn532Online) return;
+        if (!pn532.readPassiveTargetID(
+                PN532_MIFARE_ISO14443A, uid, &uidLength, 600)) {
+            return;
+        }
     }
-    if (!makeUidHash(uid, uidLength, cardUidHash)) {
-        Serial.println("[PN532] UID tidak valid atau HMAC gagal.");
+    if (!hashReady && !makeUidHash(uid, uidLength, cardUidHash)) {
+        debugLog("[PN532] UID tidak valid atau HMAC gagal.");
+        sendEsp1Event("CARD_ERR");
         memset(uid, 0, sizeof(uid));
         return;
     }
 
     cardActive = true;
     Serial2.printf("CARD_IN %s\n", cardUidHash);
-    Serial.println("[PN532] Kartu terbaca; UID mentah tidak dicatat.");
-    sendMqttAuthRequest();
+    debugLog("[PN532] Kartu terbaca; UID mentah tidak dicatat.");
+    sendEsp1Event("CARD_READ");
+    if (!mqttConnected) {
+        debugLog("[AUTH] Menunggu koneksi broker sebelum validasi kartu.");
+    } else {
+        sendMqttAuthRequest();
+    }
     memset(uid, 0, sizeof(uid));
 }
 
@@ -645,6 +748,10 @@ void updateCardSlot()
     const uint32_t now = millis();
     const bool rawPresent = digitalRead(kCardSlotPin) == LOW;
     if (!candidateSlotInitialized || rawPresent != candidateSlotPresent) {
+        debugLogf(
+            "[SLOT] Input berubah: GPIO%d=%s (LOW=KARTU)",
+            kCardSlotPin,
+            rawPresent ? "LOW" : "HIGH");
         candidateSlotPresent = rawPresent;
         slotCandidateSinceMs = now;
         candidateSlotInitialized = true;
@@ -656,6 +763,10 @@ void updateCardSlot()
     }
 
     cardSlotPresent = rawPresent;
+    sendEsp1Event(cardSlotPresent ? "SLOT_LOW" : "SLOT_HIGH");
+    debugLog(cardSlotPresent
+        ? "[SLOT] Kartu/slot aktif setelah debounce."
+        : "[SLOT] Kartu/slot tidak aktif setelah debounce.");
     if (!cardSlotPresent) {
         if (cardActive) {
             memset(cardUidHash, 0, sizeof(cardUidHash));
@@ -665,7 +776,7 @@ void updateCardSlot()
         authSent = false;
         pendingRequestId[0] = '\0';
         Serial2.println("CARD_OUT");
-        Serial.println("[SLOT] KTP dikeluarkan.");
+        debugLog("[SLOT] KTP dikeluarkan.");
     }
 }
 
@@ -675,7 +786,8 @@ void checkAuthTimeout()
         authRequestPending = false;
         authSent = false;
         pendingRequestId[0] = '\0';
-        Serial.println("[AUTH] Waktu tunggu validasi habis.");
+        debugLog("[AUTH] Waktu tunggu validasi habis.");
+        sendEsp1Event("AUTH_TIMEOUT");
     }
 }
 
@@ -687,7 +799,7 @@ void maintainMqttConnection()
 
     const uint32_t now = millis();
     if (mqttPingPending && elapsed(now, mqttPingStartedMs, kMqttPingTimeoutMs)) {
-        Serial.println("[MQTT] PINGRESP timeout; memutus koneksi.");
+        debugLog("[MQTT] PINGRESP timeout; memutus koneksi.");
         webSocket.disconnect();
         return;
     }
@@ -705,7 +817,7 @@ void connectWifi()
     if (WiFi.status() == WL_CONNECTED) {
         return;
     }
-    Serial.printf("[WiFi] Menyambung ke %s...\n", SMARTBIN_WIFI_SSID);
+    debugLog("[WiFi] Mencoba koneksi ESP2...");
     WiFi.mode(WIFI_STA);
     WiFi.setAutoReconnect(true);
     WiFi.begin(SMARTBIN_WIFI_SSID, SMARTBIN_WIFI_PASSWORD);
@@ -714,10 +826,12 @@ void connectWifi()
         delay(250);
     }
     if (WiFi.status() == WL_CONNECTED) {
-        Serial.print("[WiFi] Tersambung, IP ");
-        Serial.println(WiFi.localIP());
+        debugLogf("[WiFi] Tersambung, IP %s",
+                  WiFi.localIP().toString().c_str());
+        sendEsp1Event("WIFI_OK");
     } else {
-        Serial.println("[WiFi] Belum tersambung; koneksi otomatis aktif.");
+        debugLog("[WiFi] Belum tersambung; koneksi otomatis aktif.");
+        sendEsp1Event("WIFI_ERR");
     }
 }
 
@@ -730,9 +844,10 @@ void synchronizeClock()
         delay(250);
     }
     if (time(nullptr) >= 1700000000) {
-        Serial.println("[NTP] Waktu UTC tersinkron.");
+        debugLog("[NTP] Waktu UTC tersinkron.");
     } else {
-        Serial.println("[NTP] Belum tersinkron; timestamp belum bisa dipakai.");
+        debugLog("[NTP] Belum tersinkron; timestamp belum bisa dipakai.");
+        sendEsp1Event("NTP_ERR");
     }
 }
 
@@ -743,22 +858,106 @@ void startSecureWebSocket()
     webSocket.enableHeartbeat(15000, 3000, 2);
     webSocket.beginSslWithCA(
         kBrokerHost, kBrokerPort, kBrokerPath, kBrokerRootCa, "mqtt");
-    Serial.println("[WSS] Memulai koneksi TLS dengan verifikasi GTS Root R4.");
+    debugLog("[WSS] Memulai koneksi TLS dengan verifikasi GTS Root R4.");
+}
+
+// Bebaskan bus I2C yang ditahan slave (SDA LOW) dengan 9 pulsa SCL + STOP.
+void recoverI2cBus()
+{
+    // Open-drain: ESP hanya menarik LOW atau melepas, sehingga tidak melawan
+    // slave yang menahan SCL (clock stretching / PN532 yang sedang boot).
+    pinMode(kPn532SdaPin, OUTPUT_OPEN_DRAIN | PULLUP);
+    pinMode(kPn532SclPin, OUTPUT_OPEN_DRAIN | PULLUP);
+    digitalWrite(kPn532SdaPin, HIGH);
+    digitalWrite(kPn532SclPin, HIGH);
+    delayMicroseconds(10);
+    for (uint8_t pulse = 0; pulse < 9; ++pulse) {
+        digitalWrite(kPn532SclPin, LOW);
+        delayMicroseconds(10);
+        digitalWrite(kPn532SclPin, HIGH);
+        delayMicroseconds(10);
+    }
+    digitalWrite(kPn532SdaPin, LOW);
+    delayMicroseconds(10);
+    digitalWrite(kPn532SclPin, HIGH);
+    delayMicroseconds(10);
+    digitalWrite(kPn532SdaPin, HIGH);
+    delayMicroseconds(10);
+    pinMode(kPn532SdaPin, INPUT_PULLUP);
+    pinMode(kPn532SclPin, INPUT_PULLUP);
+}
+
+// Satu percobaan inisialisasi PN532. PN532 kadang menahan SCL LOW beberapa
+// detik setelah daya naik, jadi pemanggil mengulang sampai berhasil.
+bool tryInitializePn532(bool verbose)
+{
+    recoverI2cBus();
+    Wire.end();
+    Wire.begin(kPn532SdaPin, kPn532SclPin);
+    Wire.setClock(100000);
+    if (verbose) debugLog("[I2C] Memindai bus PN532...");
+    bool foundI2cDevice = false;
+    for (uint8_t address = 1; address < 127; ++address) {
+        Wire.beginTransmission(address);
+        if (Wire.endTransmission() == 0) {
+            if (verbose) {
+                debugLogf("[I2C] Perangkat terdeteksi pada 0x%02X.", address);
+            }
+            foundI2cDevice = true;
+        }
+    }
+    if (!foundI2cDevice) {
+        if (verbose) {
+            debugLog("[I2C] Tidak ada perangkat pada SDA GPIO21/SCL GPIO22.");
+        }
+        return false;
+    }
+    pn532.begin();
+    const uint32_t version = pn532.getFirmwareVersion();
+    if (version == 0 || !pn532.SAMConfig()) {
+        if (verbose) debugLog("[PN532] Ditemukan tetapi belum siap.");
+        return false;
+    }
+    pn532Version = version;
+    return true;
 }
 
 void initializePn532()
 {
-    Wire.begin(kPn532SdaPin, kPn532SclPin);
-    pn532.begin();
-    const uint32_t version = pn532.getFirmwareVersion();
-    if (version == 0 || !pn532.SAMConfig()) {
-        Serial.println("[PN532] Tidak terdeteksi; periksa mode I2C dan wiring.");
+    constexpr uint8_t kBootAttempts = 8;
+    for (uint8_t attempt = 1; attempt <= kBootAttempts; ++attempt) {
+        if (tryInitializePn532(attempt == 1)) break;
+        debugLogf("[PN532] Percobaan %u/%u belum berhasil; coba lagi...",
+                  attempt, kBootAttempts);
+        delay(1000);
+    }
+    const uint32_t version = pn532Version;
+    if (version == 0) {
+        debugLog("[PN532] Tidak terdeteksi; akan dicoba ulang otomatis tiap 5 detik.");
+        sendEsp1Event("PN532_ERR");
         pn532Online = false;
         return;
     }
+    // Retry terbatas: PN532 menjawab "0 kartu" lalu selesai, sehingga tidak ada
+    // perintah InListPassiveTarget menggantung yang merusak pembacaan berikutnya.
+    pn532.setPassiveActivationRetries(0x01);
     pn532Online = true;
-    Serial.printf("[PN532] Siap, firmware 0x%08lX.\n",
-                  static_cast<unsigned long>(version));
+    sendEsp1Event("PN532_OK");
+    debugLogf("[PN532] Siap, firmware 0x%08lX.",
+              static_cast<unsigned long>(version));
+}
+
+void retryPn532IfOffline()
+{
+    if (pn532Online || SMARTBIN_MOCK_CARD || cardActive) return;
+    if (!elapsed(millis(), lastPn532RetryMs, 5000)) return;
+    lastPn532RetryMs = millis();
+    if (!tryInitializePn532(false)) return;
+    pn532.setPassiveActivationRetries(0x01);
+    pn532Online = true;
+    sendEsp1Event("PN532_OK");
+    debugLogf("[PN532] Pulih, firmware 0x%08lX.",
+              static_cast<unsigned long>(pn532Version));
 }
 
 }  // namespace
@@ -769,8 +968,12 @@ void setup()
     Serial2.begin(115200, SERIAL_8N1, kUartRxPin, kUartTxPin);
     pinMode(kCardSlotPin, INPUT_PULLUP);
 
-    Serial.println();
-    Serial.println("SmartBIN ESP32-B Arduino test firmware");
+    debugLog("[BOOT] SmartBIN ESP32-B mulai.");
+    sendEsp1Event("BOOT");
+    debugLogf("[SLOT] Menunggu microswitch aktif LOW pada GPIO%d.", kCardSlotPin);
+    debugLogf(
+        "[UART] Event ringkas dikirim ke ESP1 melalui TX GPIO%d (115200 baud).",
+        kUartTxPin);
     initializePn532();
     connectWifi();
     if (WiFi.status() == WL_CONNECTED) {
@@ -783,6 +986,7 @@ void loop()
 {
     webSocket.loop();
     updateCardSlot();
+    retryPn532IfOffline();
     pollCardReader();
     checkAuthTimeout();
     maintainMqttConnection();
@@ -792,6 +996,21 @@ void loop()
     }
     if (cardActive && !authSent && mqttConnected) {
         sendMqttAuthRequest();
+    }
+    if (elapsed(millis(), lastSlotWaitLogMs, 2000)) {
+        if (cardSlotPresent && !cardActive) {
+            debugLog(pn532Online
+                ? "[PN532] Slot aktif; menunggu kartu NFC-A."
+                : "[PN532] Slot aktif, tetapi pembaca belum siap.");
+        } else if (!cardSlotPresent) {
+            debugLogf(
+                "[CARD] Idle: slot GPIO%d=%s, PN532=%s, MQTT=%s.",
+                kCardSlotPin,
+                digitalRead(kCardSlotPin) == LOW ? "LOW" : "HIGH",
+                pn532Online ? "READY" : "OFFLINE",
+                mqttConnected ? "ONLINE" : "OFFLINE");
+        }
+        lastSlotWaitLogMs = millis();
     }
     delay(5);
 }
