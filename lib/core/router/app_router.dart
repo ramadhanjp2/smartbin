@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../data/models.dart';
+import '../../features/admin/admin_camera_screen.dart';
 import '../../features/admin/admin_dashboard_screen.dart';
 import '../../features/admin/admin_management_screen.dart';
 import '../../features/admin/admin_profile_screen.dart';
@@ -78,6 +79,9 @@ final routerProvider = Provider<GoRouter>((ref) {
           ),
           StatefulShellBranch(
             routes: [GoRoute(path: '/admin/history', builder: (_, _) => const AdminManagementScreen(initialTab: 3))],
+          ),
+          StatefulShellBranch(
+            routes: [GoRoute(path: '/admin/camera', builder: (_, _) => const AdminCameraScreen())],
           ),
         ],
       ),

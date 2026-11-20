@@ -58,6 +58,17 @@ abstract class SmartbinRepository {
   Future<void> updateAdminUser(String id, {String? name, String? email, String? role, String? password, bool? active});
   Future<void> deleteAdminUser(String id);
   Future<List<AdminHistoryRecord>> adminHistory();
-  Future<AdminHistoryPage> adminHistoryPage({String? cursor, int limit = 50});
+  Future<AdminHistoryPage> adminHistoryPage({String? cursor, int limit = 50, AdminHistoryFilter filter = const AdminHistoryFilter()});
   Future<List<DailyWeight>> adminDailyWeights({int days = 7});
+
+  // Kamera (admin)
+  /// Status kamera/serial ai_service dan klasifikasi terbaru.
+  Future<CameraInfo> cameraInfo();
+
+  /// Foto klasifikasi terakhir dengan label hasil; null bila belum ada.
+  Future<Uint8List?> cameraLastPhoto();
+
+  /// Video live sebagai deretan frame JPEG (MJPEG lewat backend). Koneksi ditutup saat langganan dibatalkan
+  /// dan disambung ulang otomatis bila putus.
+  Stream<Uint8List> cameraStream({int fps = 5, int width = 640});
 }

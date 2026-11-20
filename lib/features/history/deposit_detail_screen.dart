@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
@@ -40,7 +39,6 @@ class _Body extends ConsumerWidget {
     final p = context.palette;
     final d = deposit;
     final user = ref.watch(currentUserProvider);
-    final balance = ref.watch(pointsSummaryProvider).value?.balance;
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
@@ -72,7 +70,7 @@ class _Body extends ConsumerWidget {
               ),
               const SizedBox(height: 6),
               Text(
-                'Setoran Sampah ${d.type.label} (${d.itemLabel})',
+                'Setoran Sampah ${d.type.label} (${d.displayLabel})',
                 textAlign: TextAlign.center,
                 style: context.text.titleMedium?.copyWith(color: p.textSecondary),
               ),
@@ -85,6 +83,16 @@ class _Body extends ConsumerWidget {
                   Text(Fmt.dateTime(d.deviceTime), style: context.text.bodySmall?.copyWith(color: p.textMuted)),
                 ],
               ),
+              if (user != null && user.isCardLinked) ...[
+                const SizedBox(height: 12),
+                Semantics(
+                  label: 'KTP sudah tertaut',
+                  child: StatusPill(
+                    label: 'KTP Tertaut · ••••${user.card!.uidHashSuffix}',
+                    icon: Icons.verified_user_outlined,
+                  ),
+                ),
+              ],
               if (d.isHeld && user != null && !user.isCardLinked) ...[
                 const SizedBox(height: 16),
                 Text(
@@ -143,7 +151,8 @@ class _Body extends ConsumerWidget {
                 ],
               ),
               const SizedBox(height: 16),
-              _Row(label: 'Kategori Material', value: '${d.itemLabel} · ${d.type.label}'),
+              _Row(label: 'Mesin', value: d.machineName),
+              _Row(label: 'Kategori Material', value: '${d.displayLabel} · ${d.type.label}'),
               _Row(label: 'Bobot Terukur (Load Cell)', value: '${Fmt.kg(d.weightG)} kg'),
               _Row(label: 'Tarif Poin', value: '${d.ratePerKg} Poin / kg'),
               const SizedBox(height: 8),
@@ -167,102 +176,6 @@ class _Body extends ConsumerWidget {
                   ],
                 ),
               ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 16),
-
-        // Waktu & sinkronisasi
-        SectionCard(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  IconTile(icon: Icons.memory, size: 40),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text('Validasi Perangkat IoT', style: context.text.titleMedium?.copyWith(color: p.textSecondary)),
-                        Text('Telemetri mesin tercatat otomatis', style: context.text.bodySmall?.copyWith(color: p.textMuted)),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 14),
-              _InfoTile(
-                icon: Icons.scale_outlined,
-                title: 'Modul Sensor Berat',
-                subtitle: 'Load Cell HX711',
-                trailing: const StatusPill(label: 'Akurat (±5g)'),
-              ),
-              _InfoTile(
-                icon: Icons.timer_outlined,
-                title: 'Jam RTC Mesin',
-                subtitle: 'DS3231 · waktu setoran',
-                trailingText: Fmt.timeWithSeconds(d.deviceTime),
-              ),
-              _InfoTile(
-                icon: Icons.cloud_sync_outlined,
-                title: 'Diterima Server',
-                subtitle: d.wasDelayed ? 'Mesin sempat offline' : 'Sinkron via MQTT',
-                trailingText: d.wasDelayed ? Fmt.dateTime(d.receivedAt) : Fmt.timeWithSeconds(d.receivedAt),
-                warn: d.wasDelayed,
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 16),
-
-        // Identitas
-        SectionCard(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  IconTile(icon: Icons.fingerprint, size: 40),
-                  const SizedBox(width: 12),
-                  Text('Identitas & Keamanan', style: context.text.titleMedium?.copyWith(color: p.textSecondary)),
-                ],
-              ),
-              const SizedBox(height: 14),
-              Container(
-                padding: const EdgeInsets.fromLTRB(14, 10, 8, 10),
-                decoration: BoxDecoration(color: p.cardMuted, borderRadius: BorderRadius.circular(14)),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text('ID TRANSAKSI UNIK', style: context.text.labelSmall?.copyWith(color: p.textMuted)),
-                          const SizedBox(height: 2),
-                          SelectableText(
-                            d.transactionId,
-                            style: context.text.labelLarge?.copyWith(fontFamily: 'monospace', color: p.textSecondary),
-                          ),
-                        ],
-                      ),
-                    ),
-                    TextButton.icon(
-                      onPressed: () {
-                        Clipboard.setData(ClipboardData(text: d.transactionId));
-                        showSnack(context, 'ID transaksi disalin');
-                      },
-                      icon: const Icon(Icons.copy, size: 16),
-                      label: const Text('Salin'),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 8),
-              _Row(label: 'Mesin', value: d.machineName),
-              _Row(label: 'Status KTP', value: user?.card != null ? 'Tertaut · ****${user!.card!.uidHashSuffix}' : 'Belum tertaut'),
-              if (balance != null) _Row(label: 'Total Saldo Poin Akun', value: '${Fmt.points(balance)} Poin', strong: true),
             ],
           ),
         ),
@@ -311,9 +224,8 @@ class _Body extends ConsumerWidget {
 }
 
 class _Row extends StatelessWidget {
-  const _Row({required this.label, required this.value, this.strong = false});
+  const _Row({required this.label, required this.value});
   final String label, value;
-  final bool strong;
 
   @override
   Widget build(BuildContext context) {
@@ -331,45 +243,9 @@ class _Row extends StatelessWidget {
             child: Text(
               value,
               textAlign: TextAlign.right,
-              style: (strong ? context.text.headlineSmall : context.text.labelLarge)?.copyWith(color: strong ? p.textPrimary : p.textSecondary),
+              style: context.text.labelLarge?.copyWith(color: p.textSecondary),
             ),
           ),
-        ],
-      ),
-    );
-  }
-}
-
-class _InfoTile extends StatelessWidget {
-  const _InfoTile({required this.icon, required this.title, required this.subtitle, this.trailing, this.trailingText, this.warn = false});
-  final IconData icon;
-  final String title, subtitle;
-  final Widget? trailing;
-  final String? trailingText;
-  final bool warn;
-
-  @override
-  Widget build(BuildContext context) {
-    final p = context.palette;
-    return Container(
-      margin: const EdgeInsets.only(bottom: 8),
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(color: warn ? p.warningSoft : p.cardMuted, borderRadius: BorderRadius.circular(14)),
-      child: Row(
-        children: [
-          Icon(icon, size: 20, color: warn ? p.warning : p.textSecondary),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(title, style: context.text.labelLarge?.copyWith(color: p.textSecondary)),
-                Text(subtitle, style: context.text.bodySmall?.copyWith(color: warn ? p.warning : p.textMuted)),
-              ],
-            ),
-          ),
-          ?trailing,
-          if (trailingText != null) Text(trailingText!, style: context.text.labelMedium?.copyWith(color: warn ? p.warning : p.textSecondary)),
         ],
       ),
     );

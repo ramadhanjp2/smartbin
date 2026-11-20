@@ -75,6 +75,7 @@ function queryBuilder(result: { one?: unknown; many?: unknown[] }) {
     "andWhere",
     "groupBy",
     "leftJoinAndSelect",
+    "leftJoin",
     "orderBy",
     "addOrderBy",
     "take",
@@ -466,13 +467,20 @@ describe("SmartbinService.adminHistory paging", () => {
         row("b", "2026-11-01T02:00:00.000Z"),
         row("a", "2026-11-01T01:00:00.000Z"),
       ],
+      one: { count: "3", weightG: "3000", points: "120" },
     });
     const service = build({ deposits: { createQueryBuilder: () => qb } });
 
     const page = (await service.adminHistory({
       limit: 2,
       paged: true,
-    })) as { data: Array<{ id: string }>; nextCursor: string | null };
+    })) as {
+      data: Array<{ id: string }>;
+      nextCursor: string | null;
+      summary?: { count: number; weightKg: number; points: number };
+    };
+    // Total mencakup seluruh hasil (3), bukan hanya halaman (2).
+    expect(page.summary).toEqual({ count: 3, weightKg: 3, points: 120 });
 
     expect(page.data.map((item) => item.id)).toEqual(["tx-c", "tx-b"]);
     expect(qb.take).toHaveBeenCalledWith(3);
@@ -485,7 +493,10 @@ describe("SmartbinService.adminHistory paging", () => {
   });
 
   it("nextCursor null pada halaman terakhir dan cursor memfilter baris yang sudah terbaca", async () => {
-    const qb = queryBuilder({ many: [row("a", "2026-11-01T01:00:00.000Z")] });
+    const qb = queryBuilder({
+      many: [row("a", "2026-11-01T01:00:00.000Z")],
+      one: { count: "1", weightG: "1000", points: "40" },
+    });
     const service = build({ deposits: { createQueryBuilder: () => qb } });
     const cursor = Buffer.from(
       JSON.stringify({ deviceTime: "2026-11-01T02:00:00.000Z", id: "b" }),
@@ -501,6 +512,40 @@ describe("SmartbinService.adminHistory paging", () => {
     expect(qb.andWhere).toHaveBeenCalledWith(
       expect.stringContaining("deposit.id < :cursorId"),
       { cursorTime: new Date("2026-11-01T02:00:00.000Z"), cursorId: "b" },
+    );
+    // Halaman lanjutan tidak menghitung ulang total.
+    expect(qb.getRawOne).not.toHaveBeenCalled();
+  });
+
+  it("menerapkan filter jenis, mesin, rentang waktu, dan pencarian (wildcard di-escape)", async () => {
+    const qb = queryBuilder({
+      many: [],
+      one: { count: "0", weightG: "0", points: "0" },
+    });
+    const service = build({ deposits: { createQueryBuilder: () => qb } });
+
+    await service.adminHistory({
+      limit: 10,
+      paged: true,
+      type: "RESIDU",
+      machineId: "m1",
+      from: "2026-11-01T00:00:00.000Z",
+      to: "2026-11-02T00:00:00.000Z",
+      q: "50%_a",
+    });
+
+    expect(qb.andWhere).toHaveBeenCalledWith("deposit.type = :type", {
+      type: "RESIDU",
+    });
+    expect(qb.andWhere).toHaveBeenCalledWith("deposit.machineId = :machineId", {
+      machineId: "m1",
+    });
+    expect(qb.andWhere).toHaveBeenCalledWith("deposit.deviceTime <= :to", {
+      to: new Date("2026-11-02T00:00:00.000Z"),
+    });
+    expect(qb.andWhere).toHaveBeenCalledWith(
+      expect.stringContaining("user.name LIKE :like"),
+      { like: "%50\\%\\_a%" },
     );
   });
 });

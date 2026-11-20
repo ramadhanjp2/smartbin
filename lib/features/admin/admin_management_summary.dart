@@ -10,7 +10,7 @@ class _Summary extends ConsumerWidget {
     final organic = machine?.organicFill ?? 0;
     final inorganic = machine?.inorganicFill ?? 0;
     final residu = machine?.residuFill ?? 0;
-    final daily = ref.watch(adminDailyWeightsProvider).value ?? const <DailyWeight>[];
+    final daily = ref.watch(adminDailyWeightsProvider(7)).value ?? const <DailyWeight>[];
     final totalDeposits = daily.fold<int>(0, (sum, day) => sum + day.depositCount);
     final totalWeightKg = daily.fold<double>(0, (sum, day) => sum + day.weightKg);
     return Column(

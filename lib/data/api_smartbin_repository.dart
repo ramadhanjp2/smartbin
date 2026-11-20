@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 
+import 'mjpeg.dart';
 import 'models.dart';
 import 'smartbin_repository.dart';
 
@@ -410,14 +411,124 @@ class ApiSmartbinRepository implements SmartbinRepository {
   }
 
   @override
-  Future<AdminHistoryPage> adminHistoryPage({String? cursor, int limit = 50}) async {
+  Future<AdminHistoryPage> adminHistoryPage({String? cursor, int limit = 50, AdminHistoryFilter filter = const AdminHistoryFilter()}) async {
     final query = <String, String>{'paged': 'true', 'limit': '$limit'};
     if (cursor != null) query['cursor'] = cursor;
+    if (filter.type != null) query['type'] = filter.type!.name.toUpperCase();
+    if (filter.machineId != null) query['machineId'] = filter.machineId!;
+    if (filter.from != null) query['from'] = filter.from!.toUtc().toIso8601String();
+    if (filter.to != null) query['to'] = filter.to!.toUtc().toIso8601String();
+    if (filter.query.trim().isNotEmpty) query['q'] = filter.query.trim();
     final response = _asMap(await _request('GET', 'admin/history', query: query));
+    final summary = response['summary'];
     return AdminHistoryPage(
       items: _asList(response['data']).map((row) => _adminRecordFromJson(_asMap(row))).toList(),
       nextCursor: _optionalString(response['nextCursor']),
+      summary: summary is Map
+          ? AdminHistorySummary(
+              count: _intValue(summary['count']),
+              weightKg: _doubleValue(summary['weightKg']),
+              points: _intValue(summary['points']),
+            )
+          : null,
     );
+  }
+
+  @override
+  Future<CameraInfo> cameraInfo() async {
+    final json = _asMap(await _request('GET', 'admin/camera/info'));
+    ClassificationResult result(Object? raw) {
+      final row = _asMap(raw);
+      return ClassificationResult(
+        kelas: _stringValue(row['kelas'], fallback: 'residu'),
+        kelasModel: _optionalString(row['kelas_model']),
+        confidence: _doubleValue(row['confidence'] ?? 0),
+        agree: _intValue(row['agree'] ?? 0),
+        frames: _intValue(row['frames'] ?? 0),
+        reason: _stringValue(row['reason'], fallback: 'ok'),
+        ms: _intValue(row['ms'] ?? 0),
+        time: DateTime.tryParse(_stringValue(row['waktu'], fallback: '')),
+      );
+    }
+
+    final recent = json['recent'];
+    return CameraInfo(
+      cameraOk: json['cam'] == true,
+      serialOpen: json['serial'] == true,
+      confidenceThreshold: _doubleValue(json['conf'] ?? 0),
+      model: _stringValue(json['model'], fallback: '-'),
+      classified: _intValue(json['classified'] ?? 0),
+      uptimeSeconds: _intValue(json['uptime_s'] ?? 0),
+      cameraError: _optionalString(json['camera_error']),
+      last: json['last'] is Map ? result(json['last']) : null,
+      recent: recent is List ? [for (final row in recent) result(row)] : const [],
+    );
+  }
+
+  @override
+  Future<Uint8List?> cameraLastPhoto() async {
+    final uri = _baseUri.resolve('admin/camera/last').replace(queryParameters: const {'w': '640'});
+    try {
+      var response = await _send('GET', uri, authenticated: true);
+      if (response.statusCode == 401) {
+        await _refreshAccessToken();
+        response = await _send('GET', uri, authenticated: true);
+      }
+      if (response.statusCode == 404) return null;
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        throw AppException('Foto klasifikasi gagal dimuat (HTTP ${response.statusCode}).');
+      }
+      return response.bodyBytes;
+    } on http.ClientException {
+      throw const AppException('Tidak dapat memuat foto klasifikasi. Periksa koneksi internet Anda.');
+    } on TimeoutException {
+      throw const AppException('Server terlalu lama merespons saat memuat foto klasifikasi.');
+    }
+  }
+
+  @override
+  Stream<Uint8List> cameraStream({int fps = 5, int width = 640}) {
+    late final StreamController<Uint8List> controller;
+    StreamSubscription<Uint8List>? subscription;
+    var closed = false;
+
+    Future<void> connect() async {
+      var delay = const Duration(seconds: 1);
+      while (!closed) {
+        try {
+          final accessToken = await secureStorage.read(key: _accessTokenKey);
+          if (accessToken == null || accessToken.isEmpty) return;
+          final uri = _baseUri.resolve('admin/camera/stream').replace(queryParameters: {'fps': '$fps', 'w': '$width'});
+          final request = http.Request('GET', uri)..headers['Authorization'] = 'Bearer $accessToken';
+          final response = await client.send(request).timeout(_timeout);
+          if (closed) return;
+          if (response.statusCode == 401) {
+            await _refreshAccessToken();
+            continue;
+          }
+          if (response.statusCode != 200) throw http.ClientException('Stream HTTP ${response.statusCode}');
+          delay = const Duration(seconds: 1);
+          subscription = mjpegFrames(response.stream).listen((frame) {
+            if (!controller.isClosed) controller.add(frame);
+          });
+          await subscription!.asFuture<void>();
+        } on Object catch (error) {
+          if (!closed && !controller.isClosed) controller.addError(error);
+        }
+        if (closed) return;
+        await Future<void>.delayed(delay);
+        delay = delay * 2 > const Duration(seconds: 15) ? const Duration(seconds: 15) : delay * 2;
+      }
+    }
+
+    controller = StreamController<Uint8List>(
+      onListen: () => unawaited(connect()),
+      onCancel: () async {
+        closed = true;
+        await subscription?.cancel();
+      },
+    );
+    return controller.stream;
   }
 
   @override

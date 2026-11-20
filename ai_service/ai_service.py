@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-SmartBIN - AI service (server <-> ESP32-A lewat serial USB), versi 1.2
+SmartBIN - AI service (server <-> ESP32-A lewat serial USB), versi 1.3
 
 ESP32-A mengirim perintah satu baris, server membalas satu baris JSON:
 
@@ -28,9 +28,13 @@ Contoh:
   python ai_service.py --stdin                                             # uji: ketik PING / CLASSIFY
   python ai_service.py --port none --http-port 8001                        # tanpa ESP32, HTTP lokal saja
 
-HTTP lokal: GET /health  GET /status  POST /classify?n=5  POST /conf?value=0.7
+HTTP: GET /health  GET /status  POST /classify?n=5  POST /conf?value=0.7
+      GET /info (kesehatan + klasifikasi terbaru)  GET /snapshot.jpg  GET /last.jpg (foto klasifikasi terakhir + label)  GET /stream.mjpg
+      Dengan --http-token semua selain /health butuh header 'Authorization: Bearer <token>'.
 """
 import argparse
+import collections
+import hmac
 import json
 import os
 import queue
@@ -57,7 +61,7 @@ FIRST_FRAME_DEADLINE = 2.0                           # detik; harus < T_AI milik
 MIN_FRAME_GAP = 0.10                                 # jarak minimal antar frame voting (detik)
 MAX_LINE = 256                                       # batas panjang satu baris serial
 MAX_FRAMES = 15
-VERSION = "1.2"
+VERSION = "1.3"
 START = time.time()
 
 COMMAND_RE = re.compile(r"^(PING|STATUS|CONF|CLASSIFY)\b\s*(.*)$", re.IGNORECASE)
@@ -192,6 +196,8 @@ class Service:
         self.serial_open = False
         self.alive = time.time()
         self.save_q = queue.Queue(maxsize=32)
+        self.last = None                       # (frame, hasil) klasifikasi terakhir, untuk /last.jpg
+        self.recent = collections.deque(maxlen=20)   # hasil klasifikasi terbaru, untuk /info
         if self.save_dir:
             self.save_dir.mkdir(parents=True, exist_ok=True)
             threading.Thread(target=self._save_worker, daemon=True, name="saver").start()
@@ -207,6 +213,12 @@ class Service:
         return {"ok": True, "cam": self.cam_ok(), "serial": self.serial_open, "model": Path(self.det.path).name,
                 "conf": self.conf, "classified": self.count, "uptime_s": int(time.time() - START),
                 "version": VERSION, "camera_error": self.grab.error}
+
+    def info(self):
+        """Ringkasan untuk layar kamera admin: kesehatan layanan + klasifikasi terbaru."""
+        recent = list(self.recent)
+        return {**self.health(), "min_agree": self.args.min_agree, "frames": self.args.frames,
+                "last": recent[0] if recent else None, "recent": recent}
 
     def status_line(self):
         return (f"siap | T_CONF={self.conf} | serial {'terbuka' if self.serial_open else 'tidak/menunggu'} | "
@@ -251,6 +263,8 @@ class Service:
                "bbox": [round(float(v), 3) for v in boxes.mean(axis=0)],
                "ms": int((time.time() - t0) * 1000)}
         self.count += 1
+        self.last = (frames[-1], res)
+        self.recent.appendleft({"waktu": time.strftime("%Y-%m-%dT%H:%M:%S%z"), **res})
         self._enqueue_save(frames[-1], res, self.count)
         return res
 
@@ -393,8 +407,34 @@ def serve_serial(svc, port, baud):
             time.sleep(0.5)
 
 
+def encode_jpeg(frame, width, quality, label=None):
+    """Kecilkan frame ke lebar `width` (0 = asli), beri label opsional, lalu encode ke JPEG."""
+    h, w = frame.shape[:2]
+    if width and w > width:
+        frame = cv2.resize(frame, (width, int(h * width / w)), interpolation=cv2.INTER_AREA)
+    elif label:
+        frame = frame.copy()
+    if label:
+        cv2.rectangle(frame, (0, 0), (frame.shape[1], 24), (0, 0, 0), -1)
+        cv2.putText(frame, label, (6, 17), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 255), 1, cv2.LINE_AA)
+    ok, buf = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, int(quality)])
+    return buf.tobytes() if ok else None
+
+
 def start_http(svc, host, port):
+    args = svc.args
+    token = args.http_token
+    stream_slots = threading.BoundedSemaphore(args.stream_clients)
+
+    def num(q, key, default, lo, hi):
+        try:
+            return max(lo, min(hi, float(q.get(key, [default])[0])))
+        except (TypeError, ValueError):
+            return default
+
     class Handler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
         def _send(self, code, obj):
             body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
             self.send_response(code)
@@ -404,20 +444,94 @@ def start_http(svc, host, port):
             self.end_headers()
             self.wfile.write(body)
 
+        def _send_jpeg(self, data):
+            self.send_response(200)
+            self.send_header("Content-Type", "image/jpeg")
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(data)
+
         def log_message(self, *args):
             pass
 
+        def _authorized(self):
+            if not token:
+                return True
+            return hmac.compare_digest(self.headers.get("Authorization", ""), f"Bearer {token}")
+
+        def _snapshot(self, q):
+            frame, stamp = svc.grab.latest()
+            if frame is None or time.time() - stamp > 3.0:
+                return self._send(503, {"error": "kamera tidak ada gambar", "detail": svc.grab.error})
+            data = encode_jpeg(frame, int(num(q, "w", args.stream_width, 0, 1920)),
+                               num(q, "q", args.stream_quality, 20, 95))
+            self._send_jpeg(data) if data else self._send(500, {"error": "encode gagal"})
+
+        def _last(self, q):
+            last = svc.last
+            if last is None:
+                return self._send(404, {"error": "belum ada klasifikasi"})
+            frame, res = last
+            label = f"{res['kelas']} ({res['reason']}) conf={res['confidence']} {res['agree']}/{res['frames']}"
+            data = encode_jpeg(frame, int(num(q, "w", 0, 0, 1920)), num(q, "q", 85, 20, 95), label)
+            self._send_jpeg(data) if data else self._send(500, {"error": "encode gagal"})
+
+        def _stream(self, q):
+            if not stream_slots.acquire(blocking=False):
+                return self._send(503, {"error": "terlalu banyak penonton"})
+            try:
+                fps = num(q, "fps", args.stream_fps, 1, 15)
+                width = int(num(q, "w", args.stream_width, 0, 1920))
+                quality = num(q, "q", args.stream_quality, 20, 95)
+                self.send_response(200)
+                self.send_header("Content-Type", "multipart/x-mixed-replace; boundary=frame")
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Connection", "close")
+                self.end_headers()
+                self.close_connection = True
+                period, last_stamp, t_end = 1.0 / fps, 0.0, time.time() + args.stream_max_s
+                while time.time() < t_end:           # batas durasi: thread tidak menggantung bila klien hilang
+                    t = time.time()
+                    frame, stamp = svc.grab.latest()
+                    if frame is not None and stamp != last_stamp and t - stamp < 3.0:
+                        data = encode_jpeg(frame, width, quality)
+                        if data:
+                            self.wfile.write(b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: "
+                                             + str(len(data)).encode() + b"\r\n\r\n" + data + b"\r\n")
+                            self.wfile.flush()
+                        last_stamp = stamp
+                    time.sleep(max(0.01, period - (time.time() - t)))
+            except (BrokenPipeError, ConnectionError, OSError):
+                pass
+            finally:
+                stream_slots.release()
+
         def do_GET(self):
-            path = urlparse(self.path).path
-            if path == "/health":
+            u = urlparse(self.path)
+            if u.path == "/health":                  # tanpa token: tidak berisi data sensitif
                 h = svc.health()
-                self._send(200 if h["cam"] else 503, h)
-            elif path == "/status":
+                return self._send(200 if h["cam"] else 503, h)
+            if not self._authorized():
+                return self._send(401, {"error": "token salah atau tidak ada"})
+            q = parse_qs(u.query)
+            if u.path == "/status":
                 self._send(200, json.loads(svc.handle("STATUS")))
+            elif u.path == "/info":
+                self._send(200, svc.info())
+            elif u.path == "/snapshot.jpg":
+                self._snapshot(q)
+            elif u.path == "/last.jpg":
+                self._last(q)
+            elif u.path == "/stream.mjpg":
+                self._stream(q)
             else:
-                self._send(404, {"error": "tidak ada. Pakai /health, /status, POST /classify, POST /conf"})
+                self._send(404, {"error": "tidak ada. Pakai /health, /status, /snapshot.jpg, /last.jpg, "
+                                          "/stream.mjpg, POST /classify, POST /conf"})
 
         def do_POST(self):
+            if not self._authorized():
+                return self._send(401, {"error": "token salah atau tidak ada"})
             u = urlparse(self.path)
             q = parse_qs(u.query)
             if u.path == "/classify":
@@ -431,8 +545,10 @@ def start_http(svc, host, port):
                 self._send(404, {"error": "tidak ada"})
 
     srv = ThreadingHTTPServer((host, port), Handler)
+    srv.daemon_threads = True
     threading.Thread(target=srv.serve_forever, daemon=True, name="http").start()
-    log(f"HTTP lokal: http://{host}:{port}  (GET /health, POST /classify?n=5, POST /conf?value=0.7)")
+    log(f"HTTP: http://{host}:{port}  token={'ya' if token else 'tidak'}  "
+        f"(/health, /snapshot.jpg, /last.jpg, /stream.mjpg, POST /classify, POST /conf)")
 
 
 def start_notifier(svc):
@@ -493,10 +609,19 @@ def main():
     ap.add_argument("--keep-days", type=int, default=14, help="hapus folder foto lebih tua dari n hari (0 = simpan terus)")
     ap.add_argument("--http-port", type=int, default=0, help="port HTTP lokal untuk /health dan /classify (0 = mati)")
     ap.add_argument("--http-host", default="127.0.0.1", help="alamat HTTP; default hanya dari mesin ini")
+    ap.add_argument("--http-token", default=os.environ.get("AI_HTTP_TOKEN", ""),
+                    help="token Bearer untuk HTTP (atau env AI_HTTP_TOKEN); wajib bila --http-host bukan loopback")
+    ap.add_argument("--stream-fps", type=float, default=5.0, help="fps default /stream.mjpg")
+    ap.add_argument("--stream-width", type=int, default=640, help="lebar default stream/snapshot (0 = asli)")
+    ap.add_argument("--stream-quality", type=int, default=70, help="kualitas JPEG stream/snapshot (20-95)")
+    ap.add_argument("--stream-max-s", type=int, default=600, help="durasi maksimal satu koneksi stream (detik)")
+    ap.add_argument("--stream-clients", type=int, default=3, help="jumlah penonton stream bersamaan")
     ap.add_argument("--verbose", action="store_true", help="catat juga baris serial yang bukan perintah")
     args = ap.parse_args()
     VERBOSE = args.verbose
     args.frames = max(1, min(MAX_FRAMES, args.frames))
+    if args.http_port and not args.http_token and args.http_host not in ("127.0.0.1", "localhost", "::1"):
+        ap.error("--http-host selain loopback wajib memakai --http-token (atau env AI_HTTP_TOKEN)")
     if not args.stdin and not args.port:
         ap.error("isi --port (mis. /dev/ttyUSB0) atau pakai --stdin untuk uji tanpa ESP32")
 

@@ -129,6 +129,10 @@ class Deposit {
 
   bool get isHeld => status == DepositStatus.held;
 
+  /// Label setoran untuk tampilan. Klasifikasi asli hanya mengirim kelas (tanpa nama benda),
+  /// jadi label kosong diganti "Sampah" + jenis agar tidak tampil kosong.
+  String get displayLabel => itemLabel.trim().isEmpty ? 'Sampah ${type.label}' : itemLabel.trim();
+
   /// Selisih besar menandakan mesin sempat offline.
   bool get wasDelayed => receivedAt.difference(deviceTime) > const Duration(minutes: 5);
 
@@ -352,10 +356,115 @@ class DepositStats {
   };
 }
 
+/// Filter riwayat admin; dikirim ke server sehingga total dan ekspor mencakup seluruh hasil, bukan hanya halaman termuat.
+class AdminHistoryFilter {
+  const AdminHistoryFilter({this.type, this.machineId, this.from, this.to, this.query = ''});
+
+  final WasteType? type;
+  final String? machineId;
+
+  /// Batas waktu absolut (inklusif).
+  final DateTime? from;
+  final DateTime? to;
+  final String query;
+
+  bool get isActive => type != null || machineId != null || from != null || to != null || query.trim().isNotEmpty;
+
+  AdminHistoryFilter copyWith({
+    WasteType? type,
+    bool clearType = false,
+    String? machineId,
+    bool clearMachine = false,
+    DateTime? from,
+    DateTime? to,
+    bool clearRange = false,
+    String? query,
+  }) => AdminHistoryFilter(
+    type: clearType ? null : (type ?? this.type),
+    machineId: clearMachine ? null : (machineId ?? this.machineId),
+    from: clearRange ? null : (from ?? this.from),
+    to: clearRange ? null : (to ?? this.to),
+    query: query ?? this.query,
+  );
+
+  @override
+  bool operator ==(Object other) =>
+      other is AdminHistoryFilter &&
+      other.type == type &&
+      other.machineId == machineId &&
+      other.from == from &&
+      other.to == to &&
+      other.query == query;
+
+  @override
+  int get hashCode => Object.hash(type, machineId, from, to, query);
+}
+
+/// Total seluruh hasil filter (dari server).
+class AdminHistorySummary {
+  const AdminHistorySummary({required this.count, required this.weightKg, required this.points});
+  static const empty = AdminHistorySummary(count: 0, weightKg: 0, points: 0);
+  final int count;
+  final double weightKg;
+  final int points;
+}
+
 class AdminHistoryPage {
-  const AdminHistoryPage({required this.items, this.nextCursor});
+  const AdminHistoryPage({required this.items, this.nextCursor, this.summary});
   final List<AdminHistoryRecord> items;
   final String? nextCursor;
+
+  /// Hanya ada pada halaman pertama.
+  final AdminHistorySummary? summary;
+}
+
+/// Hasil satu klasifikasi dari ai_service (untuk layar kamera admin).
+class ClassificationResult {
+  const ClassificationResult({
+    required this.kelas,
+    required this.confidence,
+    required this.agree,
+    required this.frames,
+    required this.reason,
+    required this.ms,
+    this.kelasModel,
+    this.time,
+  });
+  final String kelas;
+  final String? kelasModel;
+  final double confidence;
+  final int agree;
+  final int frames;
+
+  /// ok | low_conf | unstable | cam_error
+  final String reason;
+  final int ms;
+  final DateTime? time;
+
+  bool get accepted => reason == 'ok';
+}
+
+class CameraInfo {
+  const CameraInfo({
+    required this.cameraOk,
+    required this.serialOpen,
+    required this.confidenceThreshold,
+    required this.model,
+    required this.classified,
+    required this.uptimeSeconds,
+    this.cameraError,
+    this.last,
+    this.recent = const [],
+  });
+  final bool cameraOk;
+  final bool serialOpen;
+  final double confidenceThreshold;
+  final String model;
+  final int classified;
+  final int uptimeSeconds;
+  final String? cameraError;
+  final ClassificationResult? last;
+  final List<ClassificationResult> recent;
 }
 
 class DailyWeight {

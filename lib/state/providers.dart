@@ -355,44 +355,99 @@ final machinesProvider = FutureProvider.autoDispose<List<Machine>>((ref) async {
 final adminUsersProvider = FutureProvider<List<AdminUserSummary>>((ref) => ref.watch(repositoryProvider).adminUsers());
 
 class AdminHistoryState {
-  const AdminHistoryState({required this.items, this.nextCursor, this.loadingMore = false, this.loadMoreError});
+  const AdminHistoryState({
+    required this.items,
+    this.nextCursor,
+    this.loadingMore = false,
+    this.loadMoreError,
+    this.summary = AdminHistorySummary.empty,
+  });
   final List<AdminHistoryRecord> items;
   final String? nextCursor;
   final bool loadingMore;
   final Object? loadMoreError;
 
+  /// Total seluruh hasil filter (dari server), bukan hanya baris yang sudah dimuat.
+  final AdminHistorySummary summary;
+
   bool get hasMore => nextCursor != null;
 }
 
-/// Riwayat admin berhalaman; pencarian dan ekspor CSV hanya mencakup baris yang sudah dimuat.
+/// Filter riwayat admin (jenis, mesin, rentang waktu, pencarian). Berubah -> riwayat dimuat ulang dari server.
+class AdminHistoryFilterController extends Notifier<AdminHistoryFilter> {
+  @override
+  AdminHistoryFilter build() => const AdminHistoryFilter();
+
+  void set(AdminHistoryFilter filter) => state = filter;
+
+  void clear() => state = const AdminHistoryFilter();
+}
+
+final adminHistoryFilterProvider = NotifierProvider<AdminHistoryFilterController, AdminHistoryFilter>(AdminHistoryFilterController.new);
+
+/// Riwayat admin berhalaman dengan filter di sisi server; total dan ekspor CSV mencakup seluruh hasil filter.
 class AdminHistoryController extends AsyncNotifier<AdminHistoryState> {
   static const pageSize = 50;
 
   @override
   Future<AdminHistoryState> build() async {
-    final page = await ref.watch(repositoryProvider).adminHistoryPage(limit: pageSize);
-    return AdminHistoryState(items: page.items, nextCursor: page.nextCursor);
+    final filter = ref.watch(adminHistoryFilterProvider);
+    final page = await ref.watch(repositoryProvider).adminHistoryPage(limit: pageSize, filter: filter);
+    return AdminHistoryState(items: page.items, nextCursor: page.nextCursor, summary: page.summary ?? AdminHistorySummary.empty);
   }
 
   Future<void> loadMore() async {
     final current = state.value;
     if (current == null || !current.hasMore || current.loadingMore) return;
-    state = AsyncData(AdminHistoryState(items: current.items, nextCursor: current.nextCursor, loadingMore: true));
+    final filter = ref.read(adminHistoryFilterProvider);
+    state = AsyncData(
+      AdminHistoryState(items: current.items, nextCursor: current.nextCursor, loadingMore: true, summary: current.summary),
+    );
     try {
-      final page = await ref.read(repositoryProvider).adminHistoryPage(cursor: current.nextCursor, limit: pageSize);
+      final page = await ref.read(repositoryProvider).adminHistoryPage(cursor: current.nextCursor, limit: pageSize, filter: filter);
       if (!ref.mounted) return;
-      state = AsyncData(AdminHistoryState(items: [...current.items, ...page.items], nextCursor: page.nextCursor));
+      state = AsyncData(AdminHistoryState(items: [...current.items, ...page.items], nextCursor: page.nextCursor, summary: current.summary));
     } catch (error) {
       if (!ref.mounted) return;
-      state = AsyncData(AdminHistoryState(items: current.items, nextCursor: current.nextCursor, loadMoreError: error));
+      state = AsyncData(
+        AdminHistoryState(items: current.items, nextCursor: current.nextCursor, loadMoreError: error, summary: current.summary),
+      );
     }
+  }
+
+  /// Tarik-untuk-muat-ulang: data lama tetap tampil sampai data baru siap.
+  Future<void> refresh() async {
+    ref.invalidateSelf();
+    await future;
   }
 }
 
 final adminHistoryProvider = AsyncNotifierProvider.autoDispose<AdminHistoryController, AdminHistoryState>(AdminHistoryController.new);
 
-/// Berat per hari (7 hari terakhir, WIB) untuk grafik admin, dihitung di server.
-final adminDailyWeightsProvider = FutureProvider.autoDispose<List<DailyWeight>>((ref) => ref.watch(repositoryProvider).adminDailyWeights());
+/// Mengambil seluruh baris sesuai filter (bukan hanya halaman yang termuat) untuk ekspor CSV.
+Future<List<AdminHistoryRecord>> fetchAllAdminHistory(SmartbinRepository repo, AdminHistoryFilter filter, {int maxRows = 10000}) async {
+  final rows = <AdminHistoryRecord>[];
+  String? cursor;
+  do {
+    final page = await repo.adminHistoryPage(cursor: cursor, limit: 500, filter: filter);
+    rows.addAll(page.items);
+    cursor = page.nextCursor;
+  } while (cursor != null && rows.length < maxRows);
+  return rows.length > maxRows ? rows.sublist(0, maxRows) : rows;
+}
+
+/// Setoran per hari (WIB) untuk grafik admin, dihitung di server. Parameter: jumlah hari (7/14/30).
+final adminDailyWeightsProvider = FutureProvider.autoDispose.family<List<DailyWeight>, int>(
+  (ref, days) => ref.watch(repositoryProvider).adminDailyWeights(days: days),
+);
+
+// ---------------- Kamera (admin) ----------------
+
+/// Status kamera/serial dan klasifikasi terbaru; layar kamera memuat ulang berkala.
+final cameraInfoProvider = FutureProvider.autoDispose<CameraInfo>((ref) => ref.watch(repositoryProvider).cameraInfo());
+
+/// Foto klasifikasi terakhir dengan label hasil.
+final cameraLastPhotoProvider = FutureProvider.autoDispose<Uint8List?>((ref) => ref.watch(repositoryProvider).cameraLastPhoto());
 
 final telemetryProvider = FutureProvider.family<List<TelemetryLog>, String>((ref, id) => ref.watch(repositoryProvider).telemetry(id));
 

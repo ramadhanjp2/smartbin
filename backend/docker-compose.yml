@@ -24,6 +24,8 @@ services:
     restart: unless-stopped
     environment:
       TZ: Asia/Jakarta
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     ports:
       - "${API_PORT:-3000}:3000"
     depends_on:

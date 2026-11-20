@@ -123,6 +123,25 @@ export class AdminHistoryQueryDto {
   @IsISO8601()
   from?: string;
 
+  @IsOptional()
+  @IsISO8601()
+  to?: string;
+
+  @IsOptional()
+  @IsEnum(["ORGANIK", "ANORGANIK", "RESIDU"])
+  type?: "ORGANIK" | "ANORGANIK" | "RESIDU";
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  machineId?: string;
+
+  /** Pencarian bebas: nama pengguna, mesin, atau ID transaksi. */
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  q?: string;
+
   /** true = respons berhalaman `{ data, nextCursor }`; default tetap array agar APK lama kompatibel. */
   @IsOptional()
   @Transform(({ value }) => value === true || value === "true")

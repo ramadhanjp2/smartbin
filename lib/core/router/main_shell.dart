@@ -28,6 +28,7 @@ class MainShell extends ConsumerWidget {
               label: 'Mesin',
             ),
             NavigationDestination(icon: Icon(Icons.history_outlined), selectedIcon: Icon(Icons.history), label: 'History'),
+            NavigationDestination(icon: Icon(Icons.videocam_outlined), selectedIcon: Icon(Icons.videocam), label: 'Kamera'),
           ],
         ),
       );

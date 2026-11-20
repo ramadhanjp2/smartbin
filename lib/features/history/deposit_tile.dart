@@ -7,7 +7,7 @@ import '../../core/widgets/common.dart';
 import '../../data/models.dart';
 
 IconData depositIcon(Deposit d) {
-  final l = d.itemLabel.toLowerCase();
+  final l = d.displayLabel.toLowerCase();
   if (l.contains('makanan') || l.contains('kopi')) return Icons.restaurant;
   if (l.contains('daun') || l.contains('taman')) return Icons.park_outlined;
   if (l.contains('buah')) return Icons.eco_outlined;
@@ -43,7 +43,7 @@ class DepositTile extends StatelessWidget {
 
     return Semantics(
       button: true,
-      label: '${d.itemLabel}, ${Fmt.kg(d.weightG)} kilogram, ${d.points} poin, ${held ? 'tertahan' : 'terkreditasi'}',
+      label: '${d.displayLabel}, ${Fmt.kg(d.weightG)} kilogram, ${d.points} poin, ${held ? 'tertahan' : 'terkreditasi'}',
       child: SectionCard(
         padding: const EdgeInsets.all(16),
         onTap: () => context.push('/deposit/${d.transactionId}'),
@@ -63,7 +63,7 @@ class DepositTile extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                d.itemLabel,
+                d.displayLabel,
                 style: context.text.titleMedium?.copyWith(color: p.textSecondary),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
@@ -103,7 +103,7 @@ class DepositTile extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(d.itemLabel, style: context.text.titleMedium?.copyWith(color: p.textSecondary)),
+                  Text(d.displayLabel, style: context.text.titleMedium?.copyWith(color: p.textSecondary)),
                   Text('Sesi ${d.type.label} · ${Fmt.time(d.deviceTime)}', style: context.text.bodySmall?.copyWith(color: p.textMuted)),
                 ],
               ),

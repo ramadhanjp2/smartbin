@@ -23,6 +23,7 @@ import {
   MoreThan,
   MoreThanOrEqual,
   Repository,
+  SelectQueryBuilder,
 } from "typeorm";
 import { CardEntity } from "./entities/card.entity";
 import { DepositEntity } from "./entities/deposit.entity";
@@ -628,9 +629,38 @@ export class SmartbinService implements OnModuleInit, OnModuleDestroy {
     return rows.map((deposit) => this.adminRecord(deposit));
   }
 
-  private async adminHistoryPage(
+  private applyAdminHistoryFilters(
+    builder: SelectQueryBuilder<DepositEntity>,
     query: AdminHistoryQueryDto,
-  ): Promise<{ data: unknown[]; nextCursor: string | null }> {
+  ): void {
+    if (query.from)
+      builder.andWhere("deposit.deviceTime >= :from", {
+        from: new Date(query.from),
+      });
+    if (query.to)
+      builder.andWhere("deposit.deviceTime <= :to", {
+        to: new Date(query.to),
+      });
+    if (query.type) builder.andWhere("deposit.type = :type", { type: query.type });
+    if (query.machineId)
+      builder.andWhere("deposit.machineId = :machineId", {
+        machineId: query.machineId,
+      });
+    const term = query.q?.trim();
+    if (term) {
+      const like = `%${term.replace(/[\\%_]/g, (char) => `\\${char}`)}%`;
+      builder.andWhere(
+        "(user.name LIKE :like OR machine.name LIKE :like OR deposit.transactionId LIKE :like)",
+        { like },
+      );
+    }
+  }
+
+  private async adminHistoryPage(query: AdminHistoryQueryDto): Promise<{
+    data: unknown[];
+    nextCursor: string | null;
+    summary?: { count: number; weightKg: number; points: number };
+  }> {
     const builder = this.depositsRepo
       .createQueryBuilder("deposit")
       .leftJoinAndSelect("deposit.machine", "machine")
@@ -638,10 +668,7 @@ export class SmartbinService implements OnModuleInit, OnModuleDestroy {
       .orderBy("deposit.deviceTime", "DESC")
       .addOrderBy("deposit.id", "DESC")
       .take(query.limit + 1);
-    if (query.from)
-      builder.andWhere("deposit.deviceTime >= :from", {
-        from: new Date(query.from),
-      });
+    this.applyAdminHistoryFilters(builder, query);
     if (query.cursor) {
       const cursor = this.decodeCursor(query.cursor);
       builder.andWhere(
@@ -657,6 +684,31 @@ export class SmartbinService implements OnModuleInit, OnModuleDestroy {
         rows.length > query.limit
           ? this.encodeCursor(page[page.length - 1])
           : null,
+      // Total mencakup seluruh hasil filter (bukan hanya halaman ini); dihitung sekali pada halaman pertama.
+      summary: query.cursor ? undefined : await this.adminHistorySummary(query),
+    };
+  }
+
+  private async adminHistorySummary(
+    query: AdminHistoryQueryDto,
+  ): Promise<{ count: number; weightKg: number; points: number }> {
+    const builder = this.depositsRepo
+      .createQueryBuilder("deposit")
+      .leftJoin("deposit.machine", "machine")
+      .leftJoin("deposit.user", "user")
+      .select("COUNT(*)", "count")
+      .addSelect("COALESCE(SUM(deposit.weightG), 0)", "weightG")
+      .addSelect("COALESCE(SUM(deposit.points), 0)", "points");
+    this.applyAdminHistoryFilters(builder, query);
+    const row = await builder.getRawOne<{
+      count: string;
+      weightG: string;
+      points: string;
+    }>();
+    return {
+      count: Number(row?.count ?? 0),
+      weightKg: Number((Number(row?.weightG ?? 0) / 1000).toFixed(3)),
+      points: Number(row?.points ?? 0),
     };
   }
 
@@ -981,7 +1033,7 @@ export class SmartbinService implements OnModuleInit, OnModuleDestroy {
       transactionId,
       uidHash.toLowerCase(),
       type,
-      typeof body.item_label === "string" ? body.item_label.slice(0, 120) : "",
+      typeof body.item_label === "string" ? body.item_label.trim().slice(0, 120) : "",
       Number(weightG),
       new Date(timestamp),
     );
@@ -1040,7 +1092,14 @@ export class SmartbinService implements OnModuleInit, OnModuleDestroy {
             userId: card?.userId ?? null,
             uidHash,
             type,
-            itemLabel,
+            // Klasifikasi AI hanya mengirim kelas; beri label bawaan agar riwayat tidak kosong.
+            itemLabel:
+              itemLabel ||
+              (type === "ORGANIK"
+                ? "Sampah Organik"
+                : type === "ANORGANIK"
+                  ? "Sampah Anorganik"
+                  : "Sampah Residu"),
             weightG,
             points,
             ratePerKg: rate,

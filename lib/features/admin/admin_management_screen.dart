@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -46,8 +47,10 @@ class _AdminManagementScreenState extends ConsumerState<AdminManagementScreen> {
   Widget build(BuildContext context) {
     final machines = ref.watch(machinesProvider);
     final users = ref.watch(adminUsersProvider);
+    final appBar = SmartbinAppBar(title: 'Manajemen Admin', showBack: true, onBack: () => context.go('/admin'));
+    if (_tab == 3) return Scaffold(appBar: appBar, body: const _HistoryAll());
     return Scaffold(
-      appBar: SmartbinAppBar(title: 'Manajemen Admin', showBack: true, onBack: () => context.go('/admin')),
+      appBar: appBar,
       body: ListView(
         padding: const EdgeInsets.fromLTRB(20, 16, 20, 32),
         children: [
@@ -59,27 +62,7 @@ class _AdminManagementScreenState extends ConsumerState<AdminManagementScreen> {
               AsyncValue(:final error?) => _Users(users: const [], loading: false, error: error, search: _search),
               _ => _Users(users: const [], loading: true, search: _search),
             },
-            2 => _MachineManagement(machines: machines.value ?? const []),
-            _ => switch (ref.watch(adminHistoryProvider)) {
-              AsyncValue(:final value?) => _HistoryAll(
-                history: value.items,
-                hasMore: value.hasMore,
-                loadingMore: value.loadingMore,
-                loadMoreError: value.loadMoreError,
-                onLoadMore: () => ref.read(adminHistoryProvider.notifier).loadMore(),
-                loading: false,
-                search: _search,
-                onRefresh: () => ref.invalidate(adminHistoryProvider),
-              ),
-              AsyncValue(:final error?) => _HistoryAll(
-                history: const [],
-                loading: false,
-                error: error,
-                search: _search,
-                onRefresh: () => ref.invalidate(adminHistoryProvider),
-              ),
-              _ => _HistoryAll(history: const [], loading: true, search: _search, onRefresh: () => ref.invalidate(adminHistoryProvider)),
-            },
+            _ => _MachineManagement(machines: machines.value ?? const []),
           },
         ],
       ),

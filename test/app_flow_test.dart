@@ -264,7 +264,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(tester.widget<Text>(dateLabel).data, isNot(initialDate));
-    expect(find.text('0.0 kg'), findsWidgets);
+    expect(find.textContaining('0 setoran'), findsWidgets);
   });
 
   testWidgets('kembali dari menu admin tetap membuka dashboard admin', (tester) async {

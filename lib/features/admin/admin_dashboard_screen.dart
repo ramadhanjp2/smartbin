@@ -23,6 +23,7 @@ class AdminDashboardScreen extends ConsumerStatefulWidget {
 
 class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen> {
   String? _selectedMachineId;
+  int _trendDays = 7;
 
   Future<void> _logout() async {
     final ok = await showDialog<bool>(
@@ -42,7 +43,7 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen> {
   Widget build(BuildContext context) {
     final p = context.palette;
     final machines = ref.watch(machinesProvider);
-    final dailyWeights = ref.watch(adminDailyWeightsProvider);
+    final dailyWeights = ref.watch(adminDailyWeightsProvider(_trendDays));
     return Scaffold(
       appBar: SmartbinAppBar(
         title: 'Dashboard Admin',
@@ -64,9 +65,9 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen> {
         onRefresh: () async {
           ref.invalidate(machinesProvider);
           ref.invalidate(ratesProvider);
-          ref.invalidate(adminDailyWeightsProvider);
+          ref.invalidate(adminDailyWeightsProvider(_trendDays));
           try {
-            await Future.wait([ref.read(machinesProvider.future), ref.read(adminDailyWeightsProvider.future)]);
+            await Future.wait([ref.read(machinesProvider.future), ref.read(adminDailyWeightsProvider(_trendDays).future)]);
           } on Exception {
             if (mounted) {
               ScaffoldMessenger.of(this.context)
@@ -94,7 +95,12 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen> {
             if (machines case AsyncValue(:final value?) when value.isNotEmpty) ...[
               for (final machine in value) ...[_Controls(machine: machine), const SizedBox(height: 12)],
             ],
-            _WeeklyDepositCard(state: dailyWeights, onRetry: () => ref.invalidate(adminDailyWeightsProvider)),
+            _DepositTrendCard(
+              state: dailyWeights,
+              days: _trendDays,
+              onDaysChanged: (days) => setState(() => _trendDays = days),
+              onRetry: () => ref.invalidate(adminDailyWeightsProvider(_trendDays)),
+            ),
             const SizedBox(height: 12),
             const _RatesConfig(),
           ],

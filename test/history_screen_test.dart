@@ -53,7 +53,7 @@ void main() {
 
   testWidgets('riwayat memuat per halaman dan angka ringkasan berasal dari server', (tester) async {
     tester.view.devicePixelRatio = 1.0;
-    tester.view.physicalSize = const Size(390, 12000);
+    tester.view.physicalSize = const Size(390, 20000);
     addTearDown(tester.view.reset);
     SharedPreferences.setMockInitialValues({});
     final prefs = await SharedPreferences.getInstance();
@@ -96,7 +96,7 @@ void main() {
 
   testWidgets('mengganti jenis sampah meminta ulang dari server, bukan menyaring daftar parsial', (tester) async {
     tester.view.devicePixelRatio = 1.0;
-    tester.view.physicalSize = const Size(390, 12000);
+    tester.view.physicalSize = const Size(390, 20000);
     addTearDown(tester.view.reset);
     SharedPreferences.setMockInitialValues({});
     final prefs = await SharedPreferences.getInstance();

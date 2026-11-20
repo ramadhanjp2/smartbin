@@ -264,46 +264,97 @@ class _CompartmentGauge extends StatelessWidget {
   }
 }
 
-class _WeeklyDepositCard extends StatelessWidget {
-  const _WeeklyDepositCard({required this.state, required this.onRetry});
+class _DepositTrendCard extends StatelessWidget {
+  const _DepositTrendCard({required this.state, required this.days, required this.onDaysChanged, required this.onRetry});
   final AsyncValue<List<DailyWeight>> state;
+  final int days;
+  final ValueChanged<int> onDaysChanged;
   final VoidCallback onRetry;
 
   @override
   Widget build(BuildContext context) {
     final p = context.palette;
     final weights = state.value;
-    final total = weights?.fold<int>(0, (sum, day) => sum + day.depositCount);
+    final totalCount = weights?.fold<int>(0, (sum, day) => sum + day.depositCount);
     final totalWeight = weights?.fold<double>(0, (sum, day) => sum + day.weightKg);
+    final average = totalCount == null ? null : totalCount / days;
     return SectionCard(
       padding: const EdgeInsets.all(16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          SectionHeader(
-            title: 'Tren Setoran',
-            icon: Icons.show_chart,
-            trailing: total == null
-                ? null
-                : Column(
-                    crossAxisAlignment: CrossAxisAlignment.end,
+          SectionHeader(title: 'Tren Setoran', icon: Icons.show_chart),
+          SegmentedButton<int>(
+            key: const ValueKey('admin-deposit-trend-period'),
+            showSelectedIcon: false,
+            style: const ButtonStyle(visualDensity: VisualDensity.compact),
+            segments: const [
+              ButtonSegment(value: 7, label: Text('7 hari')),
+              ButtonSegment(value: 14, label: Text('14 hari')),
+              ButtonSegment(value: 30, label: Text('30 hari')),
+            ],
+            selected: {days},
+            onSelectionChanged: (selection) => onDaysChanged(selection.first),
+          ),
+          const SizedBox(height: 16),
+          // Total setoran tepat di atas grafik.
+          Semantics(
+            container: true,
+            label: totalCount == null ? 'Total setoran sedang dimuat' : 'Total setoran $days hari terakhir: $totalCount',
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text('$total setoran', style: context.text.titleSmall?.copyWith(color: p.textPrimary)),
-                      Text('${totalWeight?.toStringAsFixed(1) ?? '0.0'} kg', style: context.text.labelSmall?.copyWith(color: p.textMuted)),
-                      Text('7 hari terakhir', style: context.text.labelSmall?.copyWith(color: p.textMuted)),
+                      Text('Total setoran · $days hari terakhir', style: context.text.labelMedium?.copyWith(color: p.textMuted)),
+                      const SizedBox(height: 2),
+                      if (totalCount == null)
+                        const Skeleton(width: 90, height: 30)
+                      else
+                        FittedBox(
+                          fit: BoxFit.scaleDown,
+                          alignment: Alignment.centerLeft,
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.baseline,
+                            textBaseline: TextBaseline.alphabetic,
+                            children: [
+                              Text(
+                                Fmt.points(totalCount),
+                                key: const ValueKey('admin-deposit-trend-total'),
+                                style: context.text.displaySmall?.copyWith(color: p.textPrimary, fontWeight: FontWeight.w800),
+                              ),
+                              const SizedBox(width: 6),
+                              Text('setoran', style: context.text.titleSmall?.copyWith(color: p.textMuted)),
+                            ],
+                          ),
+                        ),
                     ],
                   ),
+                ),
+                if (totalCount != null)
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      Text('${(totalWeight ?? 0).toStringAsFixed(1)} kg', style: context.text.titleSmall?.copyWith(color: p.textSecondary)),
+                      Text('${average!.toStringAsFixed(1)} / hari', style: context.text.labelSmall?.copyWith(color: p.textMuted)),
+                    ],
+                  ),
+              ],
+            ),
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 14),
           switch (state) {
-            AsyncValue(:final value?) when value.isNotEmpty => _WeeklyDepositChart(days: value),
+            AsyncValue(:final value?) when value.isNotEmpty => _DepositTrendChart(days: value),
             AsyncValue(:final error?) => ErrorView(error: error, onRetry: onRetry),
             AsyncValue(hasValue: true) => Text(
               'Belum ada data setoran untuk ditampilkan.',
               textAlign: TextAlign.center,
               style: context.text.bodySmall?.copyWith(color: p.textMuted),
             ),
-            _ => const SizedBox(height: 144, child: Center(child: CircularProgressIndicator())),
+            _ => const SizedBox(height: 204, child: Center(child: CircularProgressIndicator())),
           },
         ],
       ),
@@ -311,43 +362,44 @@ class _WeeklyDepositCard extends StatelessWidget {
   }
 }
 
-class _WeeklyDepositChart extends StatefulWidget {
-  const _WeeklyDepositChart({required this.days});
+class _DepositTrendChart extends StatefulWidget {
+  const _DepositTrendChart({required this.days});
   final List<DailyWeight> days;
 
   @override
-  State<_WeeklyDepositChart> createState() => _WeeklyDepositChartState();
+  State<_DepositTrendChart> createState() => _DepositTrendChartState();
 }
 
-class _WeeklyDepositChartState extends State<_WeeklyDepositChart> {
+class _DepositTrendChartState extends State<_DepositTrendChart> {
   int? _selectedIndex;
 
   void _selectAt(double dx, double width, int count) {
     if (count < 2) {
-      setState(() => _selectedIndex = 0);
+      if (_selectedIndex != 0) setState(() => _selectedIndex = 0);
       return;
     }
+    final plotWidth = (width - _DepositChartPainter.leftInset - _DepositChartPainter.rightInset).clamp(1.0, double.infinity);
+    final index = ((dx - _DepositChartPainter.leftInset).clamp(0.0, plotWidth) / plotWidth * (count - 1)).round();
+    if (index != _selectedIndex) setState(() => _selectedIndex = index);
+  }
 
-    const leftInset = 42.0;
-    const rightInset = 12.0;
-    final plotWidth = (width - leftInset - rightInset).clamp(1.0, double.infinity);
-    final index = ((dx - leftInset).clamp(0.0, plotWidth) / plotWidth * (count - 1)).round();
-    setState(() => _selectedIndex = index);
+  @override
+  void didUpdateWidget(covariant _DepositTrendChart oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.days.length != widget.days.length) _selectedIndex = null; // ganti periode: kembali ke hari terakhir
   }
 
   @override
   Widget build(BuildContext context) {
     final p = context.palette;
-    final sorted = [...widget.days]..sort((a, b) => a.date.compareTo(b.date));
-    final visible = sorted.length > 7 ? sorted.sublist(sorted.length - 7) : sorted;
+    final visible = [...widget.days]..sort((a, b) => a.date.compareTo(b.date));
     final values = [for (final day in visible) day.depositCount.toDouble()];
-    final total = values.fold<int>(0, (sum, value) => sum + value.toInt());
     final selectedIndex = (_selectedIndex ?? visible.length - 1).clamp(0, visible.length - 1).toInt();
     final selected = visible[selectedIndex];
     final selectedDate = intl.DateFormat('EEEE, d MMMM', 'id_ID').format(selected.date);
 
     return Semantics(
-      label: 'Grafik jumlah setoran tujuh hari, total $total setoran',
+      label: 'Grafik jumlah setoran ${visible.length} hari',
       value: '$selectedDate, ${selected.depositCount} setoran',
       liveRegion: true,
       child: Column(
@@ -360,21 +412,30 @@ class _WeeklyDepositChartState extends State<_WeeklyDepositChart> {
                   key: const ValueKey('admin-deposit-trend-chart'),
                   behavior: HitTestBehavior.opaque,
                   onTapDown: (details) => _selectAt(details.localPosition.dx, constraints.maxWidth, visible.length),
-                  onPanUpdate: (details) => _selectAt(details.localPosition.dx, constraints.maxWidth, visible.length),
+                  // Geser horizontal saja, agar daftar tetap bisa di-scroll vertikal dan tarik-untuk-muat-ulang berfungsi.
+                  onHorizontalDragUpdate: (details) => _selectAt(details.localPosition.dx, constraints.maxWidth, visible.length),
                   child: SizedBox(
-                    height: 204,
+                    height: 216,
                     width: constraints.maxWidth,
-                    child: CustomPaint(
-                      painter: _DepositCountChartPainter(
-                        values: values,
-                        dates: [for (final day in visible) day.date],
-                        selectedIndex: selectedIndex,
-                        lineColor: p.brand,
-                        gridColor: p.border,
-                        labelColor: p.textMuted,
-                        textDirection: Directionality.of(context),
+                    child: TweenAnimationBuilder<double>(
+                      // Animasi gambar ulang hanya saat datanya berubah, bukan saat titik dipilih.
+                      key: ValueKey(Object.hashAll([visible.length, ...values])),
+                      tween: Tween(begin: 0, end: 1),
+                      duration: const Duration(milliseconds: 650),
+                      curve: Curves.easeOutCubic,
+                      builder: (context, progress, _) => CustomPaint(
+                        painter: _DepositChartPainter(
+                          values: values,
+                          dates: [for (final day in visible) day.date],
+                          selectedIndex: selectedIndex,
+                          progress: progress,
+                          lineColor: p.brand,
+                          gridColor: p.border,
+                          labelColor: p.textMuted,
+                          textDirection: Directionality.of(context),
+                        ),
+                        child: const SizedBox.expand(),
                       ),
-                      child: const SizedBox.expand(),
                     ),
                   ),
                 ),
@@ -400,9 +461,13 @@ class _WeeklyDepositChartState extends State<_WeeklyDepositChart> {
                       style: context.text.labelMedium?.copyWith(color: p.textSecondary),
                     ),
                   ),
-                  Text(
-                    '${selected.depositCount} setoran · ${selected.weightKg.toStringAsFixed(1)} kg',
-                    style: context.text.titleSmall?.copyWith(color: p.textPrimary, fontWeight: FontWeight.w800),
+                  Flexible(
+                    child: Text(
+                      '${selected.depositCount} setoran · ${selected.weightKg.toStringAsFixed(1)} kg',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: context.text.titleSmall?.copyWith(color: p.textPrimary, fontWeight: FontWeight.w800),
+                    ),
                   ),
                 ],
               ),
@@ -414,11 +479,23 @@ class _WeeklyDepositChartState extends State<_WeeklyDepositChart> {
   }
 }
 
-class _DepositCountChartPainter extends CustomPainter {
-  const _DepositCountChartPainter({
+/// Skala sumbu Y berupa bilangan bulat: (nilai maksimum, selisih antar garis bantu).
+(int, int) niceCountScale(double maxValue) {
+  if (maxValue <= 0) return (4, 1);
+  var step = (maxValue / 4).ceil();
+  if (step < 1) step = 1;
+  const nice = [1, 2, 5, 10, 20, 25, 50, 100, 200, 250, 500, 1000, 2000, 5000, 10000];
+  step = nice.firstWhere((n) => n >= step, orElse: () => step);
+  final intervals = (maxValue / step).ceil().clamp(2, 1 << 20);
+  return (step * intervals, step);
+}
+
+class _DepositChartPainter extends CustomPainter {
+  const _DepositChartPainter({
     required this.values,
     required this.dates,
     required this.selectedIndex,
+    required this.progress,
     required this.lineColor,
     required this.gridColor,
     required this.labelColor,
@@ -427,51 +504,49 @@ class _DepositCountChartPainter extends CustomPainter {
   final List<double> values;
   final List<DateTime> dates;
   final int selectedIndex;
+  final double progress;
   final Color lineColor, gridColor, labelColor;
   final TextDirection textDirection;
+
+  static const leftInset = 34.0;
+  static const rightInset = 14.0;
+  static const topInset = 46.0; // ruang untuk tooltip di atas titik tertinggi
+  static const bottomInset = 28.0;
 
   @override
   void paint(Canvas canvas, Size size) {
     if (values.isEmpty || size.isEmpty) return;
 
-    const leftInset = 42.0;
-    const rightInset = 12.0;
-    const topInset = 30.0;
-    const bottomInset = 30.0;
     final left = leftInset;
     final right = size.width - rightInset;
     final top = topInset;
     final bottom = size.height - bottomInset;
     final height = bottom - top;
     final maxValue = values.fold<double>(0, (max, value) => value > max ? value : max);
-    final scale = maxValue <= 0 ? 1.0 : maxValue * 1.15;
+    final (scaleMax, step) = niceCountScale(maxValue);
 
+    // Sumbu Y: hanya jumlah setoran (bilangan bulat).
     final gridPaint = Paint()
-      ..color = gridColor.withValues(alpha: .6)
+      ..color = gridColor.withValues(alpha: .55)
       ..strokeWidth = 1;
-    for (var index = 0; index < 4; index++) {
-      final y = top + height * index / 3;
+    for (var tick = 0; tick <= scaleMax; tick += step) {
+      final y = bottom - height * tick / scaleMax;
       canvas.drawLine(Offset(left, y), Offset(right, y), gridPaint);
-      final tick = scale * (3 - index) / 3;
-      _drawText(canvas, tick.round().toString(), Offset(0, y - 6), color: labelColor, fontSize: 10, maxWidth: leftInset - 6, align: TextAlign.right);
+      _drawText(canvas, '$tick', Offset(0, y - 6), color: labelColor, fontSize: 10, maxWidth: leftInset - 6, align: TextAlign.right);
     }
 
     final points = [
       for (var index = 0; index < values.length; index++)
         Offset(
           values.length == 1 ? (left + right) / 2 : left + (right - left) * index / (values.length - 1),
-          bottom - height * values[index].clamp(0.0, scale).toDouble() / scale,
+          bottom - height * values[index].clamp(0.0, scaleMax.toDouble()).toDouble() / scaleMax,
         ),
     ];
     final selected = points[selectedIndex.clamp(0, points.length - 1).toInt()];
-    canvas.drawLine(
-      Offset(selected.dx, top),
-      Offset(selected.dx, bottom),
-      Paint()
-        ..color = lineColor.withValues(alpha: .3)
-        ..strokeWidth = 1,
-    );
 
+    // Garis, area, dan titik muncul bertahap dari kiri ke kanan.
+    canvas.save();
+    canvas.clipRect(Rect.fromLTRB(0, 0, left + (size.width - left) * progress, size.height));
     final linePath = Path()..moveTo(points.first.dx, points.first.dy);
     for (final point in points.skip(1)) {
       linePath.lineTo(point.dx, point.dy);
@@ -486,45 +561,72 @@ class _DepositCountChartPainter extends CustomPainter {
         ..shader = LinearGradient(
           begin: Alignment.topCenter,
           end: Alignment.bottomCenter,
-          colors: [lineColor.withValues(alpha: .24), lineColor.withValues(alpha: .01)],
+          colors: [lineColor.withValues(alpha: .26), lineColor.withValues(alpha: .01)],
         ).createShader(Rect.fromLTRB(left, top, right, bottom)),
     );
     canvas.drawPath(
       linePath,
       Paint()
         ..color = lineColor
-        ..strokeWidth = 2.8
+        ..strokeWidth = 2.6
         ..strokeCap = StrokeCap.round
         ..strokeJoin = StrokeJoin.round
         ..style = PaintingStyle.stroke,
     );
-    final dotPaint = Paint()..color = lineColor.withValues(alpha: .6);
+    // Titik hanya untuk data yang tidak padat; pada 30 hari cukup titik terpilih.
+    final showDots = values.length <= 14;
     for (var index = 0; index < points.length; index++) {
-      final point = points[index];
-      canvas.drawCircle(point, index == selectedIndex ? 7 : 4, dotPaint);
-      canvas.drawCircle(point, index == selectedIndex ? 3.5 : 2, Paint()..color = Colors.white);
+      if (index == selectedIndex || !showDots) continue;
+      canvas.drawCircle(points[index], 3.6, Paint()..color = lineColor.withValues(alpha: .65));
+      canvas.drawCircle(points[index], 1.8, Paint()..color = Colors.white);
+    }
+    canvas.restore();
+
+    // Label sumbu X: dijarangkan agar tidak bertumpuk.
+    final labelEvery = values.length <= 8 ? 1 : (values.length <= 16 ? 2 : 5);
+    for (var index = 0; index < points.length; index++) {
+      // Dihitung mundur dari hari terakhir, sehingga hari ini selalu berlabel.
+      if ((points.length - 1 - index) % labelEvery != 0) continue;
       _drawText(
         canvas,
-        intl.DateFormat('E d', 'id_ID').format(dates[index]),
-        Offset(point.dx - 22, bottom + 8),
+        intl.DateFormat(values.length <= 8 ? 'E d' : 'd MMM', 'id_ID').format(dates[index]),
+        Offset(points[index].dx - 24, bottom + 8),
         color: labelColor,
         fontSize: 9,
-        maxWidth: 44,
+        maxWidth: 48,
         align: TextAlign.center,
       );
     }
 
-    final valueText = '${values[selectedIndex].toStringAsFixed(1)} kg';
-    final valuePainter = _textPainter(valueText, color: Colors.white, fontSize: 11, bold: true);
+    // Penanda titik terpilih + tooltip (tanggal & jumlah setoran).
+    canvas.drawLine(
+      Offset(selected.dx, top),
+      Offset(selected.dx, bottom),
+      Paint()
+        ..color = lineColor.withValues(alpha: .35)
+        ..strokeWidth = 1,
+    );
+    canvas.drawCircle(selected, 7, Paint()..color = lineColor.withValues(alpha: .25));
+    canvas.drawCircle(selected, 4.5, Paint()..color = lineColor);
+    canvas.drawCircle(selected, 2, Paint()..color = Colors.white);
+
+    final count = values[selectedIndex.clamp(0, values.length - 1).toInt()].round();
+    final dateText = intl.DateFormat('EEE, d MMM', 'id_ID').format(dates[selectedIndex.clamp(0, dates.length - 1).toInt()]);
+    final datePainter = _textPainter(dateText, color: Colors.white.withValues(alpha: .8), fontSize: 9);
+    final valuePainter = _textPainter('${Fmt.points(count)} setoran', color: Colors.white, fontSize: 12, bold: true);
+    datePainter.layout();
     valuePainter.layout();
-    const bubbleHeight = 24.0;
-    final bubbleWidth = valuePainter.width + 16;
-    final bubbleLeft = (selected.dx - bubbleWidth / 2).clamp(left, right - bubbleWidth).toDouble();
-    final above = selected.dy - bubbleHeight - 12 >= top;
+    final bubbleWidth = (datePainter.width > valuePainter.width ? datePainter.width : valuePainter.width) + 20;
+    const bubbleHeight = 38.0;
+    final bubbleLeft = (selected.dx - bubbleWidth / 2).clamp(0.0, size.width - bubbleWidth).toDouble();
+    final above = selected.dy - bubbleHeight - 12 >= 2;
     final bubbleTop = above ? selected.dy - bubbleHeight - 12 : selected.dy + 12;
-    final bubbleRect = RRect.fromRectAndRadius(Rect.fromLTWH(bubbleLeft, bubbleTop, bubbleWidth, bubbleHeight), const Radius.circular(8));
-    canvas.drawRRect(bubbleRect, Paint()..color = lineColor);
-    valuePainter.paint(canvas, Offset(bubbleLeft + 8, bubbleTop + (bubbleHeight - valuePainter.height) / 2));
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(Rect.fromLTWH(bubbleLeft, bubbleTop, bubbleWidth, bubbleHeight), const Radius.circular(10)),
+      Paint()..color = lineColor,
+    );
+    datePainter.paint(canvas, Offset(bubbleLeft + 10, bubbleTop + 5));
+    valuePainter.paint(canvas, Offset(bubbleLeft + 10, bubbleTop + 5 + datePainter.height + 1));
   }
 
   void _drawText(
@@ -537,7 +639,7 @@ class _DepositCountChartPainter extends CustomPainter {
     TextAlign align = TextAlign.left,
   }) {
     final painter = _textPainter(text, color: color, fontSize: fontSize, align: align);
-    painter.layout(maxWidth: maxWidth);
+    painter.layout(minWidth: align == TextAlign.left ? 0 : maxWidth, maxWidth: maxWidth);
     painter.paint(canvas, offset);
   }
 
@@ -554,10 +656,11 @@ class _DepositCountChartPainter extends CustomPainter {
       );
 
   @override
-  bool shouldRepaint(covariant _DepositCountChartPainter oldDelegate) =>
+  bool shouldRepaint(covariant _DepositChartPainter oldDelegate) =>
       oldDelegate.values != values ||
       oldDelegate.dates != dates ||
       oldDelegate.selectedIndex != selectedIndex ||
+      oldDelegate.progress != progress ||
       oldDelegate.lineColor != lineColor ||
       oldDelegate.gridColor != gridColor ||
       oldDelegate.labelColor != labelColor ||

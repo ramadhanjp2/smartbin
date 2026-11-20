@@ -5,6 +5,8 @@ import { ThrottlerGuard, ThrottlerModule } from "@nestjs/throttler";
 import { TypeOrmModule } from "@nestjs/typeorm";
 import { APP_GUARD } from "@nestjs/core";
 import { SmartbinController } from "./smartbin.controller";
+import { CameraController } from "./camera.controller";
+import { CameraService } from "./camera.service";
 import { SmartbinService } from "./smartbin.service";
 import { MachineTelemetryService } from "./machine-telemetry.service";
 import { CaptureStorageService } from "./capture-storage.service";
@@ -82,11 +84,12 @@ const entities = [
     }),
     ThrottlerModule.forRoot([{ ttl: 60_000, limit: 100 }]),
   ],
-  controllers: [SmartbinController],
+  controllers: [SmartbinController, CameraController],
   providers: [
     SmartbinService,
     MachineTelemetryService,
     CaptureStorageService,
+    CameraService,
     PushNotificationService,
     AccessTokenGuard,
     { provide: APP_GUARD, useClass: ThrottlerGuard },

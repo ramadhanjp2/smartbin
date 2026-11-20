@@ -589,7 +589,8 @@ class MockSmartbinRepository implements SmartbinRepository {
   Future<List<AdminHistoryRecord>> adminHistory() async => const [];
 
   @override
-  Future<AdminHistoryPage> adminHistoryPage({String? cursor, int limit = 50}) async => const AdminHistoryPage(items: []);
+  Future<AdminHistoryPage> adminHistoryPage({String? cursor, int limit = 50, AdminHistoryFilter filter = const AdminHistoryFilter()}) async =>
+      const AdminHistoryPage(items: [], summary: AdminHistorySummary.empty);
 
   @override
   Future<List<DailyWeight>> adminDailyWeights({int days = 7}) async {
@@ -599,6 +600,23 @@ class MockSmartbinRepository implements SmartbinRepository {
         DailyWeight(date: DateTime.utc(today.year, today.month, today.day).subtract(Duration(days: i)), weightKg: 0),
     ];
   }
+
+  @override
+  Future<CameraInfo> cameraInfo() async => const CameraInfo(
+    cameraOk: false,
+    serialOpen: false,
+    confidenceThreshold: 0.6,
+    model: 'mock',
+    classified: 0,
+    uptimeSeconds: 0,
+    cameraError: 'Mode mock: kamera tidak tersedia.',
+  );
+
+  @override
+  Future<Uint8List?> cameraLastPhoto() async => null;
+
+  @override
+  Stream<Uint8List> cameraStream({int fps = 5, int width = 640}) => const Stream.empty();
 
   @override
   Stream<void> machineStatusEvents() => const Stream.empty();
