@@ -634,6 +634,7 @@ Semua endpoint selain registrasi, login, refresh, health-check, dan endpoint mes
 | POST, DELETE | `/api/v1/notifications/device-token` | Pengguna (token perangkat FCM) |
 | POST | `/api/v1/notifications/:id/read`, `/api/v1/notifications/read-all` | Pengguna |
 | GET | `/api/v1/admin/history` | Admin (semua setoran, termasuk setoran tanpa KTP tertaut) |
+| DELETE | `/api/v1/admin/history` | Admin (hapus riwayat setoran: body `{ids:[...]}` untuk satu/banyak, atau `{all:true, type?, machineId?, from?, to?, q?}` untuk semua hasil filter; `reversePoints:true` ikut menarik poin dari saldo, default saldo dipertahankan; foto dan notifikasi setoran ikut dihapus; membalas `{deleted}`) |
 | GET | `/api/v1/admin/stats/daily` | Admin (berat per hari, WIB; `days` 1–31, default 7) |
 | PUT, POST | `/api/v1/admin/rates`, `/api/v1/machines/:id/reset` | Admin |
 | POST | `/api/v1/machines/:id/deposits`, `/api/v1/machines/:id/status` | Mesin (`X-Machine-Api-Key`) |

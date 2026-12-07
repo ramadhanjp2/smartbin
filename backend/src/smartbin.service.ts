@@ -42,6 +42,7 @@ import { CaptureStorageService } from "./capture-storage.service";
 import { PushNotificationService } from "./push-notification.service";
 import {
   AdminHistoryQueryDto,
+  DeleteHistoryDto,
   DepositQueryDto,
   DepositStatsQueryDto,
   IngestDepositDto,
@@ -631,7 +632,10 @@ export class SmartbinService implements OnModuleInit, OnModuleDestroy {
 
   private applyAdminHistoryFilters(
     builder: SelectQueryBuilder<DepositEntity>,
-    query: AdminHistoryQueryDto,
+    query: Pick<
+      AdminHistoryQueryDto,
+      "from" | "to" | "type" | "machineId" | "q"
+    >,
   ): void {
     if (query.from)
       builder.andWhere("deposit.deviceTime >= :from", {
@@ -710,6 +714,69 @@ export class SmartbinService implements OnModuleInit, OnModuleDestroy {
       weightKg: Number((Number(row?.weightG ?? 0) / 1000).toFixed(3)),
       points: Number(row?.points ?? 0),
     };
+  }
+
+  /**
+   * Hapus riwayat setoran (admin). Mengembalikan jumlah baris yang terhapus.
+   * Saldo pengguna dipertahankan kecuali `reversePoints`; notifikasi setoran terkait dan foto ikut dibersihkan.
+   */
+  async deleteAdminHistory(
+    dto: DeleteHistoryDto,
+    adminId: string,
+  ): Promise<{ deleted: number }> {
+    const hasIds = dto.ids !== undefined;
+    const all = dto.all === true;
+    if (hasIds === all)
+      throw new BadRequestException({
+        code: "INVALID_DELETE_REQUEST",
+        message: "Pilih tepat satu: daftar ID setoran atau seluruh riwayat.",
+      });
+    const photoIds: string[] = [];
+    let deleted = 0;
+    await this.dataSource.transaction(async (manager) => {
+      const deposits = manager.getRepository(DepositEntity);
+      const removeBatch = async (rows: DepositEntity[]): Promise<void> => {
+        if (!rows.length) return;
+        const transactionIds = rows.map((row) => row.transactionId);
+        if (dto.reversePoints)
+          await manager.getRepository(PointLedgerEntity).delete({
+            reason: "DEPOSIT",
+            referenceId: In(transactionIds),
+          });
+        await manager
+          .getRepository(NotificationEntity)
+          .delete({ kind: "deposit", referenceId: In(transactionIds) });
+        await deposits.delete({ id: In(rows.map((row) => row.id)) });
+        for (const row of rows) if (row.hasPhoto) photoIds.push(row.transactionId);
+        deleted += rows.length;
+      };
+      if (hasIds) {
+        const ids = [...new Set(dto.ids)];
+        await removeBatch(await deposits.findBy({ transactionId: In(ids) }));
+        return;
+      }
+      for (;;) {
+        const builder = deposits
+          .createQueryBuilder("deposit")
+          .leftJoin("deposit.machine", "machine")
+          .leftJoin("deposit.user", "user")
+          .select(["deposit.id", "deposit.transactionId", "deposit.hasPhoto"])
+          .orderBy("deposit.id", "ASC")
+          .take(500);
+        this.applyAdminHistoryFilters(builder, dto);
+        const rows = await builder.getMany();
+        if (!rows.length) break;
+        await removeBatch(rows);
+      }
+    });
+    // Foto dihapus setelah transaksi berhasil; kegagalan file tidak membatalkan penghapusan data.
+    await this.captures.removeMany(photoIds).catch((error: unknown) => {
+      this.logger.warn(`Gagal menghapus foto setoran: ${String(error)}`);
+    });
+    this.logger.warn(
+      `Admin ${adminId} menghapus ${deleted} riwayat setoran (${all ? "semua hasil filter" : "pilihan"}, poin ${dto.reversePoints ? "ditarik" : "dipertahankan"}).`,
+    );
+    return { deleted };
   }
 
   private adminRecord(deposit: DepositEntity): Record<string, unknown> {

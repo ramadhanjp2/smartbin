@@ -59,6 +59,15 @@ abstract class SmartbinRepository {
   Future<void> deleteAdminUser(String id);
   Future<List<AdminHistoryRecord>> adminHistory();
   Future<AdminHistoryPage> adminHistoryPage({String? cursor, int limit = 50, AdminHistoryFilter filter = const AdminHistoryFilter()});
+
+  /// Hapus riwayat setoran (admin). Beri [ids] untuk satu/banyak setoran, atau [all] untuk seluruh hasil [filter].
+  /// [reversePoints] menarik poin setoran dari saldo pengguna; default saldo dipertahankan. Mengembalikan jumlah terhapus.
+  Future<int> deleteAdminHistory({
+    List<String>? ids,
+    bool all = false,
+    bool reversePoints = false,
+    AdminHistoryFilter filter = const AdminHistoryFilter(),
+  });
   Future<List<DailyWeight>> adminDailyWeights({int days = 7});
 
   // Kamera (admin)
@@ -70,5 +79,5 @@ abstract class SmartbinRepository {
 
   /// Video live sebagai deretan frame JPEG (MJPEG lewat backend). Koneksi ditutup saat langganan dibatalkan
   /// dan disambung ulang otomatis bila putus.
-  Stream<Uint8List> cameraStream({int fps = 5, int width = 640});
+  Stream<Uint8List> cameraStream({int fps = 10, int width = 480});
 }

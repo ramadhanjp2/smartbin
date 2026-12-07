@@ -411,6 +411,28 @@ class ApiSmartbinRepository implements SmartbinRepository {
   }
 
   @override
+  Future<int> deleteAdminHistory({
+    List<String>? ids,
+    bool all = false,
+    bool reversePoints = false,
+    AdminHistoryFilter filter = const AdminHistoryFilter(),
+  }) async {
+    final body = <String, Object>{'reversePoints': reversePoints};
+    if (all) {
+      body['all'] = true;
+      if (filter.type != null) body['type'] = filter.type!.name.toUpperCase();
+      if (filter.machineId != null) body['machineId'] = filter.machineId!;
+      if (filter.from != null) body['from'] = filter.from!.toUtc().toIso8601String();
+      if (filter.to != null) body['to'] = filter.to!.toUtc().toIso8601String();
+      if (filter.query.trim().isNotEmpty) body['q'] = filter.query.trim();
+    } else {
+      body['ids'] = ids ?? const <String>[];
+    }
+    final response = _asMap(await _request('DELETE', 'admin/history', body: body));
+    return (response['deleted'] as num?)?.toInt() ?? 0;
+  }
+
+  @override
   Future<AdminHistoryPage> adminHistoryPage({String? cursor, int limit = 50, AdminHistoryFilter filter = const AdminHistoryFilter()}) async {
     final query = <String, String>{'paged': 'true', 'limit': '$limit'};
     if (cursor != null) query['cursor'] = cursor;
@@ -425,11 +447,7 @@ class ApiSmartbinRepository implements SmartbinRepository {
       items: _asList(response['data']).map((row) => _adminRecordFromJson(_asMap(row))).toList(),
       nextCursor: _optionalString(response['nextCursor']),
       summary: summary is Map
-          ? AdminHistorySummary(
-              count: _intValue(summary['count']),
-              weightKg: _doubleValue(summary['weightKg']),
-              points: _intValue(summary['points']),
-            )
+          ? AdminHistorySummary(count: _intValue(summary['count']), weightKg: _doubleValue(summary['weightKg']), points: _intValue(summary['points']))
           : null,
     );
   }
@@ -487,7 +505,7 @@ class ApiSmartbinRepository implements SmartbinRepository {
   }
 
   @override
-  Stream<Uint8List> cameraStream({int fps = 5, int width = 640}) {
+  Stream<Uint8List> cameraStream({int fps = 10, int width = 480}) {
     late final StreamController<Uint8List> controller;
     StreamSubscription<Uint8List>? subscription;
     var closed = false;

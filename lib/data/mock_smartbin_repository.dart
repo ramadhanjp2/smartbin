@@ -593,6 +593,14 @@ class MockSmartbinRepository implements SmartbinRepository {
       const AdminHistoryPage(items: [], summary: AdminHistorySummary.empty);
 
   @override
+  Future<int> deleteAdminHistory({
+    List<String>? ids,
+    bool all = false,
+    bool reversePoints = false,
+    AdminHistoryFilter filter = const AdminHistoryFilter(),
+  }) async => ids?.length ?? 0;
+
+  @override
   Future<List<DailyWeight>> adminDailyWeights({int days = 7}) async {
     final today = Fmt.dateOnlyWib(DateTime.now());
     return [
@@ -616,7 +624,7 @@ class MockSmartbinRepository implements SmartbinRepository {
   Future<Uint8List?> cameraLastPhoto() async => null;
 
   @override
-  Stream<Uint8List> cameraStream({int fps = 5, int width = 640}) => const Stream.empty();
+  Stream<Uint8List> cameraStream({int fps = 10, int width = 480}) => const Stream.empty();
 
   @override
   Stream<void> machineStatusEvents() => const Stream.empty();

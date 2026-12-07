@@ -17,6 +17,18 @@ class _AdminRepository extends MockSmartbinRepository {
   static const total = 120;
   final requestedCursors = <String?>[];
   final requestedFilters = <AdminHistoryFilter>[];
+  final deleteCalls = <({List<String>? ids, bool all, bool reversePoints, AdminHistoryFilter filter})>[];
+
+  @override
+  Future<int> deleteAdminHistory({
+    List<String>? ids,
+    bool all = false,
+    bool reversePoints = false,
+    AdminHistoryFilter filter = const AdminHistoryFilter(),
+  }) async {
+    deleteCalls.add((ids: ids, all: all, reversePoints: reversePoints, filter: filter));
+    return all ? total : ids!.length;
+  }
 
   @override
   Future<AdminHistoryPage> adminHistoryPage({String? cursor, int limit = 50, AdminHistoryFilter filter = const AdminHistoryFilter()}) async {
@@ -111,6 +123,84 @@ void main() {
     await tester.pumpAndSettle();
     expect(repo.requestedFilters.last.isActive, isFalse);
     expect(find.text('120'), findsOneWidget);
+  });
+
+  testWidgets('hapus satu setoran: pilih lewat mode pilih, konfirmasi, lalu daftar dimuat ulang', (tester) async {
+    final repo = await _pump(tester);
+    final loads = repo.requestedCursors.length;
+
+    await tester.tap(find.byTooltip('Pilih untuk dihapus'));
+    await tester.pumpAndSettle();
+    expect(find.text('0 dipilih'), findsOneWidget);
+    expect(tester.widget<FilledButton>(find.widgetWithText(FilledButton, 'Hapus terpilih (0)')).onPressed, isNull);
+
+    await tester.tap(find.byType(Checkbox).first);
+    await tester.pumpAndSettle();
+    expect(find.text('1 dipilih'), findsOneWidget);
+
+    await tester.tap(find.text('Hapus terpilih (1)'));
+    await tester.pumpAndSettle();
+    expect(find.text('Hapus 1 setoran?'), findsOneWidget);
+    await tester.tap(find.text('Hapus').last);
+    await tester.pumpAndSettle();
+
+    expect(repo.deleteCalls, hasLength(1));
+    expect(repo.deleteCalls.single.ids, ['t0']);
+    expect(repo.deleteCalls.single.all, isFalse);
+    expect(repo.deleteCalls.single.reversePoints, isFalse, reason: 'saldo dipertahankan secara default');
+    expect(repo.requestedCursors.length, greaterThan(loads), reason: 'daftar dimuat ulang setelah hapus');
+    expect(find.text('0 dipilih'), findsNothing, reason: 'mode pilih ditutup');
+  });
+
+  testWidgets('hapus banyak: pilih semua yang dimuat, batalkan di dialog tidak menghapus', (tester) async {
+    final repo = await _pump(tester);
+
+    await tester.tap(find.byTooltip('Pilih untuk dihapus'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Pilih semua yang dimuat'));
+    await tester.pumpAndSettle();
+    expect(find.text('50 dipilih'), findsOneWidget);
+
+    await tester.tap(find.text('Hapus terpilih (50)'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Batal'));
+    await tester.pumpAndSettle();
+    expect(repo.deleteCalls, isEmpty);
+    expect(find.text('50 dipilih'), findsOneWidget, reason: 'pilihan tetap setelah batal');
+
+    await tester.tap(find.text('Hapus terpilih (50)'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(Switch));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Hapus').last);
+    await tester.pumpAndSettle();
+
+    expect(repo.deleteCalls.single.ids, hasLength(50));
+    expect(repo.deleteCalls.single.reversePoints, isTrue);
+  });
+
+  testWidgets('hapus semua wajib mengetik HAPUS dan mengirim filter aktif', (tester) async {
+    final repo = await _pump(tester);
+    await tester.tap(find.widgetWithText(ChoiceChip, 'Residu'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byTooltip('Pilih untuk dihapus'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Hapus semua (30)'));
+    await tester.pumpAndSettle();
+    expect(find.text('Hapus semua riwayat?'), findsOneWidget);
+
+    FilledButton deleteButton() => tester.widget<FilledButton>(find.widgetWithText(FilledButton, 'Hapus').last);
+    expect(deleteButton().onPressed, isNull, reason: 'terkunci sampai HAPUS diketik');
+    await tester.enterText(find.widgetWithText(TextField, 'Ketik HAPUS untuk melanjutkan'), 'hapus');
+    await tester.pumpAndSettle();
+    expect(deleteButton().onPressed, isNotNull);
+    await tester.tap(find.widgetWithText(FilledButton, 'Hapus').last);
+    await tester.pumpAndSettle();
+
+    expect(repo.deleteCalls.single.all, isTrue);
+    expect(repo.deleteCalls.single.ids, isNull);
+    expect(repo.deleteCalls.single.filter.type, WasteType.residu);
   });
 
   testWidgets('pencarian dikirim ke server setelah jeda', (tester) async {

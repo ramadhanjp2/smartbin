@@ -4,7 +4,7 @@ import {
   NotFoundException,
 } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
-import { readFile, mkdir, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 const imageTypes = {
@@ -111,6 +111,34 @@ export class CaptureStorageService {
       }
     }
     throw new NotFoundException("Foto setoran tidak ditemukan.");
+  }
+
+  /** Hapus foto setoran (semua ekstensi). Foto yang tidak ada dilewati; mengembalikan jumlah file yang terhapus. */
+  async removeMany(transactionIds: string[]): Promise<number> {
+    let removed = 0;
+    for (const transactionId of transactionIds) {
+      if (
+        !/^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/i.test(
+          transactionId,
+        )
+      )
+        continue;
+      for (const imageType of Object.values(imageTypes)) {
+        const file = join(
+          this.directory(),
+          `${transactionId}.${imageType.extension}`,
+        );
+        try {
+          await stat(file);
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
+          throw error;
+        }
+        await rm(file, { force: true });
+        removed += 1;
+      }
+    }
+    return removed;
   }
 
   private directory(): string {

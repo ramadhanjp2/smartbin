@@ -588,3 +588,113 @@ describe("SmartbinService.depositStats", () => {
     });
   });
 });
+
+describe("SmartbinService.deleteAdminHistory", () => {
+  function setup(rowBatches: Array<Array<Partial<DepositEntity>>>) {
+    const batches = [...rowBatches];
+    const qb = queryBuilder({});
+    qb.getMany.mockImplementation(async () => batches.shift() ?? []);
+    const deposits = {
+      findBy: jest.fn(async () => batches.shift() ?? []),
+      delete: jest.fn().mockResolvedValue({ affected: 1 }),
+      createQueryBuilder: jest.fn(() => qb),
+    };
+    const ledger = { delete: jest.fn().mockResolvedValue({ affected: 1 }) };
+    const notifications = {
+      delete: jest.fn().mockResolvedValue({ affected: 1 }),
+    };
+    const manager = {
+      getRepository: (entity: unknown) =>
+        entity === DepositEntity
+          ? deposits
+          : entity === PointLedgerEntity
+            ? ledger
+            : notifications,
+    };
+    const captures = { removeMany: jest.fn().mockResolvedValue(0) };
+    const service = build({
+      dataSource: {
+        transaction: jest.fn(async (callback) => callback(manager)),
+      },
+      captures,
+    });
+    return { service, deposits, ledger, notifications, captures, qb };
+  }
+
+  it("menolak permintaan yang tidak memilih ids maupun all, atau memilih keduanya", async () => {
+    const { service, deposits } = setup([]);
+    await expect(service.deleteAdminHistory({}, "admin")).rejects.toMatchObject({
+      response: { code: "INVALID_DELETE_REQUEST" },
+    });
+    await expect(
+      service.deleteAdminHistory({ ids: ["t1"], all: true }, "admin"),
+    ).rejects.toMatchObject({ response: { code: "INVALID_DELETE_REQUEST" } });
+    expect(deposits.delete).not.toHaveBeenCalled();
+  });
+
+  it("menghapus setoran terpilih beserta notifikasi dan foto, saldo dipertahankan", async () => {
+    const { service, deposits, ledger, notifications, captures } = setup([
+      [
+        { id: "d1", transactionId: "t1", hasPhoto: true },
+        { id: "d2", transactionId: "t2", hasPhoto: false },
+      ],
+    ]);
+
+    await expect(
+      service.deleteAdminHistory({ ids: ["t1", "t2", "t1"] }, "admin"),
+    ).resolves.toEqual({ deleted: 2 });
+
+    expect(deposits.findBy).toHaveBeenCalledWith({
+      transactionId: In(["t1", "t2"]),
+    });
+    expect(deposits.delete).toHaveBeenCalledWith({ id: In(["d1", "d2"]) });
+    expect(notifications.delete).toHaveBeenCalledWith({
+      kind: "deposit",
+      referenceId: In(["t1", "t2"]),
+    });
+    expect(ledger.delete).not.toHaveBeenCalled();
+    expect(captures.removeMany).toHaveBeenCalledWith(["t1"]);
+  });
+
+  it("reversePoints ikut menghapus baris ledger setoran", async () => {
+    const { service, ledger } = setup([[{ id: "d1", transactionId: "t1" }]]);
+
+    await service.deleteAdminHistory(
+      { ids: ["t1"], reversePoints: true },
+      "admin",
+    );
+
+    expect(ledger.delete).toHaveBeenCalledWith({
+      reason: "DEPOSIT",
+      referenceId: In(["t1"]),
+    });
+  });
+
+  it("all menghapus per batch memakai filter yang sama dengan daftar riwayat", async () => {
+    const { service, deposits, qb } = setup([
+      [{ id: "d1", transactionId: "t1" }],
+      [{ id: "d2", transactionId: "t2" }],
+      [],
+    ]);
+
+    await expect(
+      service.deleteAdminHistory({ all: true, type: "RESIDU" }, "admin"),
+    ).resolves.toEqual({ deleted: 2 });
+
+    expect(deposits.delete).toHaveBeenCalledTimes(2);
+    expect(qb.andWhere).toHaveBeenCalledWith("deposit.type = :type", {
+      type: "RESIDU",
+    });
+  });
+
+  it("kegagalan menghapus foto tidak membatalkan hasil penghapusan", async () => {
+    const { service, captures } = setup([
+      [{ id: "d1", transactionId: "t1", hasPhoto: true }],
+    ]);
+    captures.removeMany.mockRejectedValue(new Error("disk"));
+
+    await expect(
+      service.deleteAdminHistory({ ids: ["t1"] }, "admin"),
+    ).resolves.toEqual({ deleted: 1 });
+  });
+});

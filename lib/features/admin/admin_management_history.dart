@@ -16,6 +16,9 @@ class _HistoryAllState extends ConsumerState<_HistoryAll> {
   Timer? _debounce;
   _Period _period = _Period.all;
   bool _exporting = false;
+  bool _selecting = false;
+  bool _deleting = false;
+  final _selected = <String>{};
 
   @override
   void dispose() {
@@ -25,6 +28,90 @@ class _HistoryAllState extends ConsumerState<_HistoryAll> {
   }
 
   AdminHistoryFilter get _filter => ref.read(adminHistoryFilterProvider);
+
+  void _setSelecting(bool value) => setState(() {
+    _selecting = value;
+    if (!value) _selected.clear();
+  });
+
+  void _toggle(String id) => setState(() {
+    if (!_selected.remove(id)) _selected.add(id);
+  });
+
+  /// Dialog konfirmasi hapus. Hapus semua wajib mengetik HAPUS. Mengembalikan pilihan `reversePoints`, atau null bila batal.
+  Future<bool?> _confirmDelete({required int count, required bool all}) async {
+    var reverse = false;
+    var typed = '';
+    final filtered = _filter.isActive;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) {
+          final canDelete = !all || typed.trim().toUpperCase() == 'HAPUS';
+          return AlertDialog(
+            title: Text(all ? 'Hapus semua riwayat?' : 'Hapus $count setoran?'),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    all
+                        ? '${Fmt.points(count)} setoran ${filtered ? 'sesuai filter saat ini' : 'dari seluruh riwayat'} akan dihapus permanen beserta fotonya. Tindakan ini tidak dapat dibatalkan.'
+                        : '$count setoran terpilih akan dihapus permanen beserta fotonya. Tindakan ini tidak dapat dibatalkan.',
+                  ),
+                  const SizedBox(height: 8),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Tarik poin dari saldo pengguna'),
+                    subtitle: Text(
+                      reverse ? 'Saldo pengguna berkurang sesuai setoran yang dihapus.' : 'Saldo pengguna tetap, hanya riwayat yang dihapus.',
+                    ),
+                    value: reverse,
+                    onChanged: (value) => setLocal(() => reverse = value),
+                  ),
+                  if (all)
+                    TextField(
+                      onChanged: (value) => setLocal(() => typed = value),
+                      decoration: const InputDecoration(labelText: 'Ketik HAPUS untuk melanjutkan'),
+                    ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Batal')),
+              FilledButton(
+                style: FilledButton.styleFrom(backgroundColor: ctx.palette.error),
+                onPressed: canDelete ? () => Navigator.pop(ctx, true) : null,
+                child: const Text('Hapus'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+    return ok == true ? reverse : null;
+  }
+
+  Future<void> _delete({required bool all, required int count, required List<String> loadedIds}) async {
+    if (_deleting || count == 0) return;
+    final reverse = await _confirmDelete(count: count, all: all);
+    if (reverse == null || !mounted) return;
+    setState(() => _deleting = true);
+    try {
+      final ids = all ? null : loadedIds.where(_selected.contains).toList();
+      final deleted = await ref.read(repositoryProvider).deleteAdminHistory(ids: ids, all: all, reversePoints: reverse, filter: _filter);
+      if (!mounted) return;
+      _setSelecting(false);
+      ref.invalidate(adminDailyWeightsProvider);
+      showSnack(context, '${Fmt.points(deleted)} setoran dihapus');
+      await ref.read(adminHistoryProvider.notifier).refresh();
+    } catch (error) {
+      if (mounted) showSnack(context, 'Gagal menghapus: ${errorText(error)}');
+    } finally {
+      if (mounted) setState(() => _deleting = false);
+    }
+  }
 
   void _setFilter(AdminHistoryFilter filter) => ref.read(adminHistoryFilterProvider.notifier).set(filter);
 
@@ -171,6 +258,9 @@ class _HistoryAllState extends ConsumerState<_HistoryAll> {
     final state = history.value;
     final reloading = history.isLoading && state != null;
     final now = DateTime.now();
+    ref.listen(adminHistoryFilterProvider, (_, _) {
+      if (_selected.isNotEmpty) setState(_selected.clear);
+    });
 
     return RefreshIndicator(
       color: p.brand,
@@ -281,6 +371,13 @@ class _HistoryAllState extends ConsumerState<_HistoryAll> {
                   style: context.text.labelMedium?.copyWith(color: p.textMuted),
                 ),
               ),
+              IconButton(
+                tooltip: _selecting ? 'Selesai memilih' : 'Pilih untuk dihapus',
+                isSelected: _selecting,
+                onPressed: state == null || state.items.isEmpty || _deleting ? null : () => _setSelecting(!_selecting),
+                icon: const Icon(Icons.checklist_rtl),
+                selectedIcon: const Icon(Icons.close),
+              ),
               FilledButton.tonalIcon(
                 style: FilledButton.styleFrom(minimumSize: const Size(0, 40)),
                 onPressed: _exporting || state == null || state.items.isEmpty ? null : _export,
@@ -291,6 +388,7 @@ class _HistoryAllState extends ConsumerState<_HistoryAll> {
               ),
             ],
           ),
+          if (_selecting && state != null) _selectionBar(context, state),
           const SizedBox(height: 6),
           // Indikator tak-tentu hanya dipasang saat memuat ulang (animasinya tidak pernah berhenti).
           SizedBox(
@@ -303,6 +401,67 @@ class _HistoryAllState extends ConsumerState<_HistoryAll> {
             AsyncValue(:final error?) => ErrorView(error: error, onRetry: () => ref.invalidate(adminHistoryProvider)),
             _ => const SkeletonList(count: 5),
           },
+        ],
+      ),
+    );
+  }
+
+  Widget _selectionBar(BuildContext context, AdminHistoryState state) {
+    final p = context.palette;
+    final loadedIds = [for (final item in state.items) item.id];
+    final selectedCount = loadedIds.where(_selected.contains).length;
+    final allLoadedSelected = loadedIds.isNotEmpty && selectedCount == loadedIds.length;
+    final total = state.summary.count > loadedIds.length ? state.summary.count : loadedIds.length;
+    return Container(
+      margin: const EdgeInsets.only(top: 8),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(color: p.cardMuted, borderRadius: BorderRadius.circular(16)),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Text('$selectedCount dipilih', style: context.text.titleSmall?.copyWith(fontWeight: FontWeight.w800)),
+              TextButton(
+                onPressed: _deleting
+                    ? null
+                    : () => setState(() {
+                        if (allLoadedSelected) {
+                          _selected.clear();
+                        } else {
+                          _selected.addAll(loadedIds);
+                        }
+                      }),
+                child: Text(allLoadedSelected ? 'Batal pilih semua' : 'Pilih semua yang dimuat'),
+              ),
+            ],
+          ),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              FilledButton.icon(
+                style: FilledButton.styleFrom(backgroundColor: p.error, minimumSize: const Size(0, 40)),
+                onPressed: _deleting || selectedCount == 0 ? null : () => _delete(all: false, count: selectedCount, loadedIds: loadedIds),
+                icon: _deleting
+                    ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                    : const Icon(Icons.delete_outline, size: 18),
+                label: Text('Hapus terpilih ($selectedCount)'),
+              ),
+              OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: p.error,
+                  minimumSize: const Size(0, 40),
+                  side: BorderSide(color: p.error),
+                ),
+                onPressed: _deleting || total == 0 ? null : () => _delete(all: true, count: total, loadedIds: loadedIds),
+                icon: const Icon(Icons.delete_sweep_outlined, size: 18),
+                label: Text('Hapus semua (${Fmt.points(total)})'),
+              ),
+            ],
+          ),
         ],
       ),
     );
@@ -341,7 +500,18 @@ class _HistoryAllState extends ConsumerState<_HistoryAll> {
               ],
             ),
           ),
-          for (final item in entry.value) _HistoryTile(item: item),
+          for (final item in entry.value)
+            _HistoryTile(
+              item: item,
+              selecting: _selecting,
+              selected: _selected.contains(item.id),
+              onToggle: () => _toggle(item.id),
+              onLongPress: () {
+                if (_selecting) return;
+                _setSelecting(true);
+                _toggle(item.id);
+              },
+            ),
         ],
         if (state.loadMoreError != null)
           Padding(
@@ -515,8 +685,12 @@ class _FilterButton extends StatelessWidget {
 }
 
 class _HistoryTile extends StatelessWidget {
-  const _HistoryTile({required this.item});
+  const _HistoryTile({required this.item, this.selecting = false, this.selected = false, this.onToggle, this.onLongPress});
   final AdminHistoryRecord item;
+  final bool selecting;
+  final bool selected;
+  final VoidCallback? onToggle;
+  final VoidCallback? onLongPress;
 
   @override
   Widget build(BuildContext context) {
@@ -528,55 +702,65 @@ class _HistoryTile extends StatelessWidget {
     };
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
-      child: SectionCard(
-        padding: const EdgeInsets.all(14),
-        radius: 20,
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            CircleAvatar(
-              backgroundColor: p.accentSoft,
-              child: Icon(icon, color: p.brand),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          item.userName,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: context.text.titleMedium?.copyWith(fontWeight: FontWeight.w800),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      _InfoChip(label: item.type, color: p.brand),
-                    ],
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    '${item.machine} · ${Fmt.time(item.time)}',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: context.text.bodySmall?.copyWith(color: p.textMuted),
-                  ),
-                  const SizedBox(height: 8),
-                  Wrap(
-                    spacing: 6,
-                    runSpacing: 6,
-                    children: [
-                      _InfoChip(label: '${item.weightKg} kg', color: p.textSecondary),
-                      _InfoChip(label: '${item.points} poin', color: p.success),
-                    ],
-                  ),
-                ],
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: selecting ? onToggle : null,
+        onLongPress: onLongPress,
+        child: SectionCard(
+          padding: const EdgeInsets.all(14),
+          radius: 20,
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (selecting)
+                Padding(
+                  padding: const EdgeInsets.only(right: 8, top: 4),
+                  child: Checkbox(value: selected, onChanged: (_) => onToggle?.call()),
+                ),
+              CircleAvatar(
+                backgroundColor: p.accentSoft,
+                child: Icon(icon, color: p.brand),
               ),
-            ),
-          ],
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            item.userName,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: context.text.titleMedium?.copyWith(fontWeight: FontWeight.w800),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        _InfoChip(label: item.type, color: p.brand),
+                      ],
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      '${item.machine} · ${Fmt.time(item.time)}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: context.text.bodySmall?.copyWith(color: p.textMuted),
+                    ),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: [
+                        _InfoChip(label: '${item.weightKg} kg', color: p.textSecondary),
+                        _InfoChip(label: '${item.points} poin', color: p.success),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );

@@ -1,5 +1,8 @@
 import { Transform } from "class-transformer";
 import {
+  ArrayMaxSize,
+  ArrayMinSize,
+  IsArray,
   IsBoolean,
   IsEmail,
   IsEnum,
@@ -159,6 +162,52 @@ export class AdminHistoryQueryDto {
   @Min(1)
   @Max(1000)
   limit = 500;
+}
+
+/**
+ * Hapus riwayat setoran: pilih tepat satu dari `ids` (satu atau banyak) atau `all` (semua hasil filter;
+ * tanpa filter berarti seluruh riwayat).
+ */
+export class DeleteHistoryDto {
+  @IsOptional()
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(1000)
+  @IsString({ each: true })
+  @MaxLength(100, { each: true })
+  ids?: string[];
+
+  @IsOptional()
+  @IsBoolean()
+  all?: boolean;
+
+  /** true = poin setoran yang dihapus ikut ditarik dari saldo pengguna; default saldo dipertahankan. */
+  @IsOptional()
+  @IsBoolean()
+  reversePoints?: boolean;
+
+  // Filter yang hanya berlaku bersama `all`, sama dengan filter daftar riwayat admin.
+  @IsOptional()
+  @IsISO8601()
+  from?: string;
+
+  @IsOptional()
+  @IsISO8601()
+  to?: string;
+
+  @IsOptional()
+  @IsEnum(["ORGANIK", "ANORGANIK", "RESIDU"])
+  type?: "ORGANIK" | "ANORGANIK" | "RESIDU";
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  machineId?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  q?: string;
 }
 
 export class DepositStatsQueryDto {

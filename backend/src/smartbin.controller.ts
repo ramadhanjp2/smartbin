@@ -26,6 +26,7 @@ import {
 } from "./auth/access-token.guard";
 import {
   AdminHistoryQueryDto,
+  DeleteHistoryDto,
   CardLinkDto,
   DepositQueryDto,
   DepositStatsQueryDto,
@@ -282,6 +283,16 @@ export class SmartbinController {
   ): Promise<unknown> {
     this.service.assertAdmin(req.user.role);
     return this.service.adminHistory(query);
+  }
+
+  @UseGuards(AccessTokenGuard)
+  @Delete("admin/history")
+  deleteAdminHistory(
+    @Req() req: AuthenticatedRequest,
+    @Body() dto: DeleteHistoryDto,
+  ): Promise<unknown> {
+    this.service.assertAdmin(req.user.role);
+    return this.service.deleteAdminHistory(dto, req.user.sub);
   }
 
   @UseGuards(AccessTokenGuard)
